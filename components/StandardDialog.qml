@@ -50,6 +50,8 @@ Rectangle {
     // picture: tx, tag, key, info, warning, node; empty = chosen from the title (error/warning or info)
     property string kind: ""
     readonly property bool dark: MoneroComponents.Style.blackTheme
+    // Set at declaration only; changing it at runtime reformats the content
+    property alias textFormat: dialogContent.textFormat
 
     // same signals as Dialog has
     signal accepted()
@@ -73,7 +75,7 @@ Rectangle {
             root.parent = Overlay.overlay;
         root.z = 11
         card.kind = _autoKind();
-        flickable.contentY = 0;
+        dialogFlickable.contentY = 0;
         // opened twice (two listeners for the same request) must count once, or the blur never goes away
         if (!root.visible)
             appWindow.modalDialogs++;
@@ -108,7 +110,7 @@ Rectangle {
         imageSize: 150
 
         Flickable {
-            id: flickable
+            id: dialogFlickable
             Layout.fillWidth: true
             Layout.preferredHeight: Math.min(dialogContent.paintedHeight + 4, root.height * 0.55)
             contentWidth: width
@@ -123,10 +125,10 @@ Rectangle {
 
             TextEdit {
                 id: dialogContent
-                width: flickable.width - 14
+                width: dialogFlickable.width - 14
                 renderType: Text.QtRendering
                 font.family: MoneroComponents.Style.fontRegular.name
-                textFormat: TextEdit.AutoText
+                textFormat: TextEdit.PlainText
                 readOnly: true
                 font.pixelSize: 14
                 selectByMouse: false

@@ -49,6 +49,7 @@ Rectangle {
     property string deviceLabel: ""        // Trezor name, shown after the wallet name
     property bool hardwareWallet: false    // Trezor icon instead of the safe
     property bool removableWallet: false   // opened from a USB / SD drive: purple USB stick instead of the safe
+    property bool actionsDisabled: false
 
     height: {
         if(!persistentSettings.customDecorations) return 0;
@@ -230,6 +231,7 @@ Rectangle {
 
             MouseArea {
                 anchors.fill: parent
+                enabled: !root.actionsDisabled
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 onEntered: {
@@ -271,6 +273,7 @@ Rectangle {
 
             MouseArea {
                 anchors.fill: parent
+                enabled: !root.actionsDisabled
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 onEntered: {
@@ -311,6 +314,7 @@ Rectangle {
 
             MouseArea {
                 anchors.fill: parent
+                enabled: !root.actionsDisabled
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 onEntered: {
@@ -350,6 +354,7 @@ Rectangle {
 
             MouseArea {
                 anchors.fill: parent
+                enabled: !root.actionsDisabled
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 onEntered: {
@@ -377,9 +382,9 @@ Rectangle {
 
                 function setTheme(palette, dark) {
                     MoneroComponents.Style.themePalette = palette;
-                    MoneroComponents.Style.blackTheme = dark;
                     persistentSettings.themePalette = palette;
-                    persistentSettings.blackTheme = dark;
+                    if (dark !== MoneroComponents.Style.blackTheme || persistentSettings.theme === "system")
+                        persistentSettings.theme = dark ? "dark" : "light";
                 }
 
                 function setPastel(pastel) {

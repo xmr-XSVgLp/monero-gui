@@ -34,6 +34,7 @@ import "../components" as MoneroComponents
 import moneroComponents.Clipboard 1.0
 
 import "../js/TxUtils.js" as TxUtils
+import "../js/Utils.js" as Utils
 
 Rectangle {
     color: "transparent"
@@ -65,7 +66,7 @@ Rectangle {
             MoneroComponents.TextPlain {
                 Layout.fillWidth: true
                 text: qsTr("Generate a proof of your incoming/outgoing payment by supplying the transaction ID, the recipient address and an optional message. \n" +
-                           "For the case of outgoing payments, you can get a 'Spend Proof' that proves the authorship of a transaction. In this case, you don't need to specify the recipient address.") + qsTr("\nFor reserve proofs you don't need to specify tx id or address.") + translationManager.emptyString
+                           "For an outgoing transaction, leave the recipient address empty to generate a spend proof.") + qsTr("\nFor reserve proofs you don't need to specify tx id or address.") + translationManager.emptyString
                 wrapMode: Text.Wrap
                 font.family: MoneroComponents.Style.fontRegular.name
                 font.pixelSize: 14
@@ -111,19 +112,11 @@ Rectangle {
                 enabled: getProofAddressLine.text.length === 0 && getProofTxIdLine.text.length === 0
                 onTextChanged: {
                     text = text.trim().replace(",", ".");
-                    const match = text.match(/^0+(\d.*)/);
-                    if (match) {
-                        const cursorPosition = cursorPosition;
-                        text = match[1];
-                        cursorPosition = Math.max(cursorPosition, 1) - 1;
-                        } else if(text.indexOf('.') === 0) {
-                            text = '0' + text;
-                            if (text.length > 2) {
-                                cursorPosition = 1;
-                            }
-                        }
-                        error = walletManager.amountFromString(text) > appWindow.getUnlockedBalance();
-                    }
+                    const corrected = Utils.stripLeadingZeros(text, cursorPosition);
+                    text = corrected.text;
+                    cursorPosition = corrected.cursorPosition;
+                    error = walletManager.amountFromString(text) > appWindow.getUnlockedBalance();
+                }
                     validator: RegularExpressionValidator {
                     regularExpression: /^\s*(\d{1,8})?([\.,]\d{1,12})?\s*$/
                 }
@@ -170,7 +163,7 @@ Rectangle {
 
             MoneroComponents.TextPlain {
                 text: qsTr("Verify that funds were paid to an address by supplying the transaction ID, the recipient address, the message used for signing and the signature.\n" +
-                           "For the case with Spend Proof, you don't need to specify the recipient address.") + "\n" + qsTr("Transaction is not needed for reserve proof.") + translationManager.emptyString
+                           "To check a spend proof, leave the recipient address empty. It proves control of the funds spent but does not show who received them or how much.") + "\n" + qsTr("Transaction is not needed for reserve proof.") + translationManager.emptyString
                 wrapMode: Text.Wrap
                 Layout.fillWidth: true
                 font.family: MoneroComponents.Style.fontRegular.name

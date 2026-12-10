@@ -1385,16 +1385,11 @@ Rectangle {
         root.txData = txs;
         root.txCount = root.txData.length;
 
-        root.updateSort();
-        root.updateDisplay(root.txOffset, root.txMax);
-        if (currentPage) {
-            root.paginationJump(parseInt(currentPage));
-        }
+        root.updateSort(currentPage);
     }
 
-    function updateSort(){
+    function updateSort(currentPage){
         // applying sorts
-        root.txOffset = 0;
         root.txData.sort(function(a, b) {
             if (root.sortBy === "blockheight") {
                 var aPending = a.blockheight === "";
@@ -1410,7 +1405,7 @@ Rectangle {
         if(root.sortDirection)
             root.txData.reverse();
 
-        root.updateDisplay(root.txOffset, root.txMax);
+        root.paginationJump(currentPage || 1);
     }
 
     function updateDisplay(tx_offset, tx_max) {
@@ -1580,7 +1575,7 @@ Rectangle {
         currentWallet.history.refresh(currentWallet.currentSubaddressAccount);
 
         root.updateTransactionsFromModel();
-        root.updateFilter(currentPage);
+        root.updateFilter(currentPage || root.txPage);
     }
 
     function editDescription(_hash, _tx_note, currentPage){
@@ -1605,7 +1600,9 @@ Rectangle {
     }
 
     function paginationJump(pageNumber){
-        root.txOffset = root.txMax * Math.ceil(pageNumber - 1 || 0);
+        const lastPage = Math.ceil(root.txCount / root.txMax);
+        const page = Math.max(1, Math.min(pageNumber, lastPage));
+        root.txOffset = (page - 1) * root.txMax;
         updateDisplay(root.txOffset, root.txMax);
     }
 
@@ -1645,18 +1642,18 @@ Rectangle {
         var address_label = subaddrIndex == 0 ? (qsTr("Primary address") + translationManager.emptyString) : currentWallet.getSubaddressLabel(subaddrAccount, subaddrIndex)
         var address = currentWallet.address(subaddrAccount, subaddrIndex)
         const hasPaymentId = parseInt(paymentId, 16);
-        const integratedAddress = !isout && hasPaymentId ? currentWallet.integratedAddress(paymentId) : null;
+        const isPrimaryAddress = subaddrAccount === 0 && subaddrIndex === "0";
+        const integratedAddress = !isout && isPrimaryAddress && hasPaymentId ? currentWallet.integratedAddress(paymentId) : null;
 
         if (rings)
             rings = rings.replace(/\|/g, '\n')
 
         currentWallet.getTxKeyAsync(hash, function(hash, tx_key) {
             if (generation !== walletGeneration) return;
-            informationPopup.title = qsTr("Transaction details") + translationManager.emptyString;
-            informationPopup.kind = "tx";
-            informationPopup.content = buildTxDetailsString(hash, hasPaymentId ? paymentId : null, tx_key, tx_note, destinations, rings, address, address_label, integratedAddress, dateTime, amount);
-            informationPopup.onCloseCallback = null
-            informationPopup.open();
+            txDetailsPopup.title = qsTr("Transaction details") + translationManager.emptyString;
+            txDetailsPopup.kind = "tx";
+            txDetailsPopup.content = buildTxDetailsString(hash, hasPaymentId ? paymentId : null, tx_key, tx_note, destinations, rings, address, address_label, integratedAddress, dateTime, amount);
+            txDetailsPopup.open();
         });
     }
 
@@ -1673,11 +1670,6 @@ Rectangle {
 
         console.log("getProof: Generate clicked: txid " + hash + ", address " + address);
         middlePanel.getProofClicked(hash, address, '', null);
-        informationPopup.title  = qsTr("Payment proof") + translationManager.emptyString;
-        informationPopup.kind = "tx";
-        informationPopup.text = qsTr("Generating payment proof") + "..." + translationManager.emptyString;
-        informationPopup.onCloseCallback = null
-        informationPopup.open()
     }
 
     function toClipboard(text){

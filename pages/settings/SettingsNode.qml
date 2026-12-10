@@ -39,6 +39,7 @@ import "../../components/effects" as MoneroEffects
 Rectangle{
     color: "transparent"
     Layout.fillWidth: true
+    enabled: !appWindow.currentWallet || !appWindow.currentWallet.initializing
     property alias nodeHeight: root.height
 
     // local / remote node toggle: icon + name, selected = lit frame and green tint; the description in a tooltip

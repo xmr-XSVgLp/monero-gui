@@ -169,7 +169,7 @@ Rectangle {
             }, State {
                 name: "Receive"
                 PropertyChanges { target: root; currentView: receiveView }
-                PropertyChanges { target: mainFlickable; contentHeight: receiveView.receiveHeight + 80 }
+                PropertyChanges { target: mainFlickable; contentHeight: mainFlickable.height; interactive: false }
             }, State {
                 name: "Merchant"
                 PropertyChanges { target: root; currentView: merchantView }
@@ -230,6 +230,7 @@ Rectangle {
         ]
 
     ColumnLayout {
+        id: viewLayout
         anchors.fill: parent
         anchors.margins: {
             if(currentView === merchantView || currentView === historyView)
@@ -283,6 +284,11 @@ Rectangle {
         anchors.fill: parent
         z: 50
         target: mainFlickable
+    }
+
+    MoneroComponents.FlickableClickGuard {
+        flickable: mainFlickable
+        anchors.fill: viewLayout
     }
 
     // border

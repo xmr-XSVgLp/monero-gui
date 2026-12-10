@@ -697,17 +697,9 @@ Rectangle {
                                         }
                                         onTextEdited: {
                                             text = text.trim().replace(",", ".");
-                                            const match = text.match(/^0+(\d.*)/);
-                                            if (match) {
-                                                const cursorPosition = cursorPosition;
-                                                text = match[1];
-                                                cursorPosition = Math.max(cursorPosition, 1) - 1;
-                                            } else if(text.indexOf('.') === 0){
-                                                text = '0' + text;
-                                                if (text.length > 2) {
-                                                    cursorPosition = 1;
-                                                }
-                                            }
+                                            const corrected = Utils.stripLeadingZeros(text, cursorPosition);
+                                            text = corrected.text;
+                                            cursorPosition = corrected.cursorPosition;
                                             if (amountToReceiveFiat.text == "") {
                                                 amountToReceiveXMR.text = "";
                                             } else {
@@ -759,17 +751,9 @@ Rectangle {
                                         }
                                         onTextEdited: {
                                             text = text.trim().replace(",", ".");
-                                            const match = text.match(/^0+(\d.*)/);
-                                            if (match) {
-                                                const cursorPosition = cursorPosition;
-                                                text = match[1];
-                                                cursorPosition = Math.max(cursorPosition, 1) - 1;
-                                            } else if(text.indexOf('.') === 0){
-                                                text = '0' + text;
-                                                if (text.length > 2) {
-                                                    cursorPosition = 1;
-                                                }
-                                            }
+                                            const corrected = Utils.stripLeadingZeros(text, cursorPosition);
+                                            text = corrected.text;
+                                            cursorPosition = corrected.cursorPosition;
                                             if (amountToReceiveXMR.text == "") {
                                                 amountToReceiveFiat.text = "";
                                             } else {
@@ -796,7 +780,7 @@ Rectangle {
                                         fontSize: 13
                                         color: MoneroComponents.Style.dimmedFontColor
                                         text: qsTr("Description") + translationManager.emptyString
-                                        tooltip: qsTr("What is being payed for (a product, service, donation) (optional)") + translationManager.emptyString
+                                        tooltip: qsTr("What is being paid for (a product, service, donation) (optional)") + translationManager.emptyString
                                         tooltipIconVisible: true
                                     }
 

@@ -185,7 +185,7 @@ QString Network::get(
     // through a SOCKS proxy (Tor, Nym mixnet) a request needs several slow round trips
     const std::chrono::milliseconds timeout = std::chrono::seconds(m_proxyAddress.isEmpty() ? 15 : 60);
 
-    fields_list headers({{"User-Agent", randomUserAgent().toStdString()}});
+    fields_list headers({{"User-Agent", browserUserAgent().toStdString()}});
     if (!contentType.isEmpty())
     {
         headers.push_back({"Content-Type", contentType.toStdString()});

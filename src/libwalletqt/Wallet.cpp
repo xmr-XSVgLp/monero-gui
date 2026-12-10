@@ -134,6 +134,16 @@ NetworkType::Type Wallet::nettype() const
 void Wallet::updateConnectionStatusAsync()
 {
     m_scheduler.run([this] {
+        QMutexLocker locker(&m_connectionStatusMutex);
+        const auto cleanup = sg::make_scope_guard([this]() noexcept {
+            m_connectionStatusRunning = false;
+            m_connectionStatusTime.restart();
+        });
+        if (m_initializing || !m_initialized)
+        {
+            return;
+        }
+
         qDebug() << "updateConnectionStatusAsync current status:" << m_connectionStatus;
         if (m_connectionStatus == Wallet::ConnectionStatus_Disconnected)
         {
@@ -141,6 +151,10 @@ void Wallet::updateConnectionStatusAsync()
         }
         ConnectionStatus newStatus = static_cast<ConnectionStatus>(m_walletImpl->connected());
         qDebug() << "Newest wallet status:" << newStatus;
+        if (m_initializing)
+        {
+            return;
+        }
         if (m_connectionStatus != newStatus)
         {
             setConnectionStatus(newStatus);
@@ -149,17 +163,18 @@ void Wallet::updateConnectionStatusAsync()
                 startRefresh();
             }
         }
-        // Release lock
-        m_connectionStatusRunning = false;
-        m_connectionStatusTime.restart();
     });
 }
 
 Wallet::ConnectionStatus Wallet::connected(bool forceCheck)
 {
-    if (!m_initialized || m_initializing)
+    if (m_initializing)
     {
         return ConnectionStatus_Connecting;
+    }
+    if (!m_initialized)
+    {
+        return ConnectionStatus_Disconnected;
     }
 
     // cache connection status
@@ -175,6 +190,11 @@ Wallet::ConnectionStatus Wallet::connected(bool forceCheck)
 bool Wallet::disconnected() const
 {
     return m_disconnected;
+}
+
+bool Wallet::initializing() const
+{
+    return m_initializing;
 }
 
 bool Wallet::refreshing() const
@@ -591,20 +611,43 @@ void Wallet::initAsync(
     const QString &proxyAddress /* = "" */)
 {
     qDebug() << "initAsync: " + daemonAddress;
-    m_initializing = true;
+    if (m_initializing.exchange(true))
+    {
+        return;
+    }
+    emit initializingChanged();
     pauseRefresh();
+    setConnectionStatus(Wallet::ConnectionStatus_Connecting);
     const auto future = m_scheduler.run([this, daemonAddress, daemonUsername = m_daemonUsername, daemonPassword = m_daemonPassword, trustedDaemon, upperTransactionLimit, isRecovering, isRecoveringFromDevice, restoreHeight, proxyAddress] {
-        m_initialized = init(
-            daemonAddress,
-            daemonUsername,
-            daemonPassword,
-            trustedDaemon,
-            upperTransactionLimit,
-            isRecovering,
-            isRecoveringFromDevice,
-            restoreHeight,
-            proxyAddress);
+        m_initialized = false;
+        try
+        {
+            QMutexLocker refreshLocker(&m_asyncMutex);
+            QMutexLocker connectionLocker(&m_connectionStatusMutex);
+            // Wait for any previous refresh or connection check before changing daemons.
+            pauseRefresh();
+            setConnectionStatus(Wallet::ConnectionStatus_Connecting);
+            m_initialized = init(
+                daemonAddress,
+                daemonUsername,
+                daemonPassword,
+                trustedDaemon,
+                upperTransactionLimit,
+                isRecovering,
+                isRecoveringFromDevice,
+                restoreHeight,
+                proxyAddress);
+        }
+        catch (const std::exception &exception)
+        {
+            qCritical() << "Failed to initialize the wallet:" << exception.what();
+        }
+        if (!m_initialized)
+        {
+            setConnectionStatus(Wallet::ConnectionStatus_Disconnected);
+        }
         m_initializing = false;
+        emit initializingChanged();
         if (m_initialized)
         {
             emit walletCreationHeightChanged();
@@ -616,9 +659,12 @@ void Wallet::initAsync(
             qCritical() << "Failed to initialize the wallet";
         }
     });
-    if (future.first)
+    if (!future.first)
     {
-        setConnectionStatus(Wallet::ConnectionStatus_Connecting);
+        m_initialized = false;
+        setConnectionStatus(Wallet::ConnectionStatus_Disconnected);
+        m_initializing = false;
+        emit initializingChanged();
     }
 }
 
@@ -1343,6 +1389,11 @@ bool Wallet::refresh(bool historyAndSubaddresses /* = true */)
     {
         QMutexLocker locker(&m_asyncMutex);
 
+        if (m_initializing)
+        {
+            return false;
+        }
+
         bool result = m_walletImpl->refresh();
         if (historyAndSubaddresses)
         {
@@ -1464,7 +1515,7 @@ void Wallet::createTransactionAllAsync(const QString &dst_addr, const QString &p
 PendingTransaction *Wallet::createSweepUnmixableTransaction()
 {
     Monero::PendingTransaction * ptImpl = m_walletImpl->createSweepUnmixableTransaction();
-    PendingTransaction * result = new PendingTransaction(ptImpl, this);
+    PendingTransaction * result = new PendingTransaction(ptImpl, 0);
     return result;
 }
 
@@ -1487,10 +1538,7 @@ UnsignedTransaction * Wallet::loadTxFile(const QString &fileName)
 bool Wallet::submitTxFile(const QString &fileName) const
 {
     qDebug() << "Trying to submit " << fileName;
-    if (!m_walletImpl->submitTransaction(fileName.toStdString()))
-        return false;
-    // import key images
-    return m_walletImpl->importKeyImages(fileName.toStdString() + "_keyImages");
+    return m_walletImpl->submitTransaction(fileName.toStdString());
 }
 
 void Wallet::commitTransactionAsync(PendingTransaction *t)
@@ -1715,16 +1763,17 @@ Q_INVOKABLE QString Wallet::getReserveProof(bool all, quint32 account_index, con
 
 Q_INVOKABLE QString Wallet::checkReserveProof(const QString &address, const QString &message, const QString &signature) const
 {
-    bool good;
-    uint64_t total;
-    uint64_t spent;
+    bool good = false;
+    uint64_t total = 0;
+    uint64_t spent = 0;
     bool success = m_walletImpl->checkReserveProof(address.toStdString(), message.toStdString(), signature.toStdString(), good, total, spent);
-    std::string result = std::string(success ? "true" : "false") + "|" + std::string(good ? "true" : "false") + "|" + QString::number(total).toStdString() + "|" + QString::number(spent).toStdString();
+    std::string result = std::string(success ? "true" : "false") + "|" + std::string(good ? "true" : "false") + "|" + QString::number(total).toStdString() + "|" + QString::number(spent).toStdString() + "|" + QString::number(total - spent).toStdString();
     return QString::fromStdString(result);
 }
 
-QString Wallet::signMessage(const QString &message, bool filename) const
+QString Wallet::signMessage(const QString &message, bool filename, const QString &address) const
 {
+  const std::string signingAddress = address.toStdString();
   if (filename) {
     QFile file(message);
     uchar *data = NULL;
@@ -1735,14 +1784,14 @@ QString Wallet::signMessage(const QString &message, bool filename) const
       quint64 size = file.size();
       if (size == 0) {
         file.close();
-        return QString::fromStdString(m_walletImpl->signMessage(std::string()));
+        return QString::fromStdString(m_walletImpl->signMessage(std::string(), signingAddress));
       }
       data = file.map(0, size);
       if (!data) {
         file.close();
         return "";
       }
-      std::string signature = m_walletImpl->signMessage(std::string(reinterpret_cast<const char*>(data), size));
+      std::string signature = m_walletImpl->signMessage(std::string(reinterpret_cast<const char*>(data), size), signingAddress);
       file.unmap(data);
       file.close();
       return QString::fromStdString(signature);
@@ -1755,7 +1804,7 @@ QString Wallet::signMessage(const QString &message, bool filename) const
     }
   }
   else {
-    return QString::fromStdString(m_walletImpl->signMessage(message.toStdString()));
+    return QString::fromStdString(m_walletImpl->signMessage(message.toStdString(), signingAddress));
   }
 }
 

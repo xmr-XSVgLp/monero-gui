@@ -326,12 +326,12 @@ Rectangle {
                                     } 
                                     else 
                                     {
-                                        miningError(qsTr("Couldn't start mining.<br>") + translationManager.emptyString)
+                                        miningError(qsTr("Couldn't start mining.") + translationManager.emptyString)
                                     }
                                 }
                             }
                             else {
-                                miningError(qsTr("Couldn't start mining.<br>") + translationManager.emptyString)
+                                miningError(qsTr("Couldn't start mining.") + translationManager.emptyString)
                             }
                         }
                     }
@@ -582,9 +582,10 @@ Rectangle {
     function miningError(message) {
         p2poolManager.exit()
         errorPopup.title  = qsTr("Error starting mining") + translationManager.emptyString;
-        errorPopup.text = message
+        var text = message
         if (persistentSettings.useRemoteNode && !persistentSettings.allowRemoteNodeMining)
-            errorPopup.text += qsTr("Mining is only available on local daemons. Run a local daemon to be able to mine.<br>") + translationManager.emptyString
+            text += "\n" + qsTr("Mining is only available on local daemons. Run a local daemon to be able to mine.") + translationManager.emptyString
+        errorPopup.text = text
         errorPopup.open()
     }
 
@@ -602,7 +603,6 @@ Rectangle {
     }
 
     function startP2PoolLocal() {
-        var noSync = false;
         //these args will be deleted because DaemonManager::start will re-add them later.
         //--no-zmq must be deleted. removing '--zmq-pub=tcp...' lets us blindly add '--zmq-pub tcp...' later without risking duplication.
         var defaultArgs = ["--detach","--data-dir","--bootstrap-daemon-address","--prune-blockchain","--no-sync","--check-updates","--non-interactive","--max-concurrency","--no-zmq","--zmq-pub=tcp://127.0.0.1:18083"]
@@ -631,12 +631,12 @@ allArgs = allArgs.filter( ( el ) => !defaultArgs.includes( el.split(" ")[0] ) )
                 continue
             }
         }
-        var success = daemonManager.start(allArgs.join(" "), persistentSettings.nettype, persistentSettings.blockchainDataDir, persistentSettings.bootstrapNodeAddress, noSync, persistentSettings.pruneBlockchain)
+        var success = daemonManager.start(allArgs.join(" "), persistentSettings.nettype, persistentSettings.blockchainDataDir, persistentSettings.bootstrapNodeAddress, persistentSettings.pruneBlockchain)
         if (success) {
             startP2Pool()
         }
         else {
-            miningError(qsTr("Couldn't start mining.<br>") + translationManager.emptyString)
+            miningError(qsTr("Couldn't start mining.") + translationManager.emptyString)
         }
     }
 
@@ -656,7 +656,7 @@ allArgs = allArgs.filter( ( el ) => !defaultArgs.includes( el.split(" ")[0] ) )
             update()
         }
         else {
-            miningError(qsTr("Couldn't start mining.<br>") + translationManager.emptyString)
+            miningError(qsTr("Couldn't start mining.") + translationManager.emptyString)
         }
     }
 

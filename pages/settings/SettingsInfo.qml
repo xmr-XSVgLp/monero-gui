@@ -58,8 +58,6 @@ Rectangle {
         var modeStr;
         if(appWindow.walletMode === 0){
           modeStr = qsTr("Simple mode") + translationManager.emptyString;
-        } else if(appWindow.walletMode === 1){
-          modeStr = qsTr("Simple mode") + " (bootstrap)" + translationManager.emptyString;
         } else if(appWindow.walletMode === 2){
           modeStr = "%1 (%2)".arg(qsTr("Advanced mode")).arg(persistentSettings.useRemoteNode ? qsTr("Remote node") : qsTr("Local node")) + translationManager.emptyString;
         }
@@ -317,6 +315,11 @@ Rectangle {
             }
 
             InfoRow {
+                label: qsTr("Node address: ").replace(/:\s*$/, "") + translationManager.emptyString
+                value: appWindow.currentDaemonAddress || ""
+            }
+
+            InfoRow {
                 label: qsTr("Graphics mode: ").replace(/:\s*$/, "") + translationManager.emptyString
                 value: rendererName
             }
@@ -356,6 +359,7 @@ Rectangle {
 
                     data += "\nWallet log path: " + logger.logFilePath;
                     data += "\nWallet mode: " + walletModeString;
+                    data += "\nNode address: " + (appWindow.currentDaemonAddress || "");
                     data += "\nGraphics mode: " + rendererName;
                     if (isTails)
                         data += "\nTails: " + (tailsUsePersistence ? "persistent" : "persistence disabled");

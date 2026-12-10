@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
   <key>LSMinimumSystemVersion</key>
-  <string>10.10.0</string>
+  <string>@MACOSX_BUNDLE_MINIMUM_SYSTEM_VERSION@</string>
 
   <key>NSPrincipalClass</key>
   <string>NSApplication</string>
@@ -33,7 +33,7 @@
   <string>XMR Wallet+</string>
 
   <key>NSHumanReadableCopyright</key>
-  <string>Copyright © 2014-2020 The Monero Project</string>
+  <string>Copyright © 2014-2026 The Monero Project</string>
 
   <key>CFBundleIdentifier</key>
   <string>org.xmr-wallet-plus.gui</string>

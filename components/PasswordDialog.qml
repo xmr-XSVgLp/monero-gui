@@ -179,6 +179,7 @@ FocusScope {
             spacing: 8
 
             Label {
+                textFormat: Text.PlainText
                 text: {
                     if (newPasswordDialogMode) {
                         return qsTr("Please enter new wallet password") + translationManager.emptyString;
@@ -248,6 +249,13 @@ FocusScope {
                 Keys.onEnterPressed: root.onOk()
                 Keys.onReturnPressed: root.onOk()
                 Keys.onEscapePressed: root.onCancel()
+            }
+            // Show password strength bar
+            MoneroComponents.PasswordStrengthBar {
+                id: passwordStrengthBar
+                Layout.fillWidth: true
+                password: passwordInput1.text
+                visible: newPasswordDialogMode && passwordStrengthBar.passwordStrengthAvailable
             }
 
             // padding

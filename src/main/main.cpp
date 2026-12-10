@@ -40,6 +40,7 @@
 #include <version.h>
 
 #include "clipboardAdapter.h"
+#include "ColorScheme.h"
 #include "filter.h"
 #include "oscursor.h"
 #include "oshelper.h"
@@ -66,6 +67,7 @@
 #include "qt/ipc.h"
 #include "qt/network.h"
 #include "qt/updater.h"
+#include "openpgp/openpgp.h"
 #include "qt/utils.h"
 #include "qt/TailsOS.h"
 #include "qt/KeysFiles.h"
@@ -73,6 +75,10 @@
 #include "qt/RichTextHelper.h"
 #include "qt/NetworkAccessBlockingFactory.h"
 #include "qt/SystemCaCertificates.h"
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#include <shellapi.h>
+#endif
 #ifdef QML_TESTS
 #include "QmlTestHarness.h"
 #endif
@@ -97,7 +103,7 @@
 #ifdef MONERO_GUI_STATIC
 
 #include <QtPlugin>
-#if defined(Q_OS_OSX)
+#if defined(Q_OS_MACOS)
   Q_IMPORT_PLUGIN(QCocoaIntegrationPlugin);
 #elif defined(Q_OS_WIN)
   Q_IMPORT_PLUGIN(QWindowsIntegrationPlugin);
@@ -129,6 +135,23 @@ int main(int argc, char *argv[])
 {
     configureSystemCaCertificates();
     Q_INIT_RESOURCE(translations);
+
+#ifdef Q_OS_WIN
+    // Older installers pass the URI without --.
+    const int uriIndex = argc > 1 && qstrcmp(argv[1], "--") == 0 ? 2 : 1;
+    const QLatin1StringView uri(argc > uriIndex ? argv[uriIndex] : "");
+    if (uri.startsWith(u"monero:", Qt::CaseInsensitive) || uri.startsWith(u"moneroseed:", Qt::CaseInsensitive)) {
+        // Windows substitutes the link into "%1". The CRT and Qt must both see it as one argument.
+        int wideArgc;
+        wchar_t **wideArgv = CommandLineToArgvW(GetCommandLineW(), &wideArgc);
+        const bool singleUri = wideArgv && wideArgc == uriIndex + 1 && argc == wideArgc;
+        LocalFree(wideArgv);
+        if (!singleUri) {
+            qCritical() << "Expected a single argument for a Windows protocol link";
+            return 1;
+        }
+    }
+#endif
 
 #ifdef QML_TESTS
     int qmlTestResult;
@@ -164,10 +187,6 @@ int main(int argc, char *argv[])
     if (isDesktop) qputenv("QT_STYLE_OVERRIDE", "Fusion");
     if (isDesktop && qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE"))
         qputenv("QT_QUICK_CONTROLS_STYLE", "Fusion");
-#ifdef Q_OS_LINUX
-    // platform xcb by default
-    if (isDesktop && qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) qputenv("QT_QPA_PLATFORM", "xcb");
-#endif
 
     // enable High DPI scaling
     qputenv("QT_ENABLE_HIGHDPI_SCALING", "1");
@@ -246,12 +265,15 @@ Verify update binary using 'shasum'-compatible (SHA256 algo) output signed by tw
 
     QCommandLineOption disableCheckUpdatesOption("disable-check-updates", "Disable automatic check for updates.");
     parser.addOption(disableCheckUpdatesOption);
-    QCommandLineOption socksProxyOption("socks5-proxy", "Enable socks5 proxy. Used for remote node connection (advanced mode), updates downloading and fetching price sources.", "address:port");
+    QCommandLineOption socksProxyOption("socks5-proxy", "Enable socks5 proxy. Used for remote node connections, updates downloading and fetching price sources.", "address:port");
     parser.addOption(socksProxyOption);
     QCommandLineOption checkQmlOption("check-qml");
     checkQmlOption.setFlags(QCommandLineOption::HiddenFromHelp);
+    QCommandLineOption sslCheckOption("ssl-check");
+    sslCheckOption.setFlags(QCommandLineOption::HiddenFromHelp);
     parser.addOption(logPathOption);
     parser.addOption(checkQmlOption);
+    parser.addOption(sslCheckOption);
     parser.addHelpOption();
     parser.process(app);
 
@@ -259,12 +281,37 @@ Verify update binary using 'shasum'-compatible (SHA256 algo) output signed by tw
 
     Logger logger(app, parser.value(logPathOption));
 
+    if (!openpgp::initialize())
+    {
+        qCritical() << "Failed to initialize libgcrypt";
+    }
+
     // loglevel is configured in main.qml. Anything lower than
     // qWarning is not shown here unless MONERO_LOG_LEVEL env var is set
     bool logLevelOk;
     int logLevel = qEnvironmentVariableIntValue("MONERO_LOG_LEVEL", &logLevelOk);
     if (logLevelOk && logLevel >= 0 && logLevel <= Monero::WalletManagerFactory::LogLevel_Max){
         Monero::WalletManagerFactory::setLogLevel(logLevel);
+    }
+
+    if (parser.isSet(sslCheckOption))
+    {
+        try
+        {
+            const Network network(parser.value(socksProxyOption));
+            if (network.get("https://web.getmonero.org/downloads/hashes.txt").empty())
+            {
+                qCritical() << "SSL check failed: empty response";
+                return 1;
+            }
+            qWarning() << "SSL check passed";
+            return 0;
+        }
+        catch (const std::exception &e)
+        {
+            qCritical() << "SSL check failed:" << e.what();
+        }
+        return 1;
     }
 
     if (parser.isSet(verifyUpdateOption))
@@ -407,6 +454,10 @@ Verify update binary using 'shasum'-compatible (SHA256 algo) output signed by tw
     qmlRegisterType<QrCodeScanner>("moneroComponents.QRCodeScanner", 1, 0, "QRCodeScanner");
 #endif
 
+    // Must outlive the engine: Style.blackTheme is re-evaluated while the QML tree is torn
+    // down, and the legacy blackTheme setting is saved from it.
+    ColorScheme colorScheme;
+
     QQmlApplicationEngine engine;
 
     engine.addImportPath(QStringLiteral(":/fonts"));
@@ -420,6 +471,7 @@ Verify update binary using 'shasum'-compatible (SHA256 algo) output signed by tw
     engine.rootContext()->setContextProperty("globalCursor", &cursor);
     OSHelper osHelper;
     engine.rootContext()->setContextProperty("oshelper", &osHelper);
+    engine.rootContext()->setContextProperty("colorScheme", &colorScheme);
 
 
     engine.rootContext()->setContextProperty("moneroAccountsDir", moneroAccountsDir);

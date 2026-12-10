@@ -3,7 +3,18 @@ pragma Singleton
 import QtQuick
 
 QtObject {
-    property bool blackTheme: true   // Matrix theme: dark = green on black, light = dark green on pale green
+    // Theme selection: "system" follows the OS preference, "light" and "dark" force one.
+    property string theme: "dark"
+
+    // Reported by the ColorScheme helper; only consulted when theme is "system". The QML test
+    // harness does not provide the helper, so default to dark without it.
+    property bool systemPrefersDark: typeof colorScheme !== "undefined" ? colorScheme.prefersDark : true
+
+    // Derived, read-only. Every existing Style.blackTheme reference keeps working unchanged.
+    readonly property bool blackTheme: theme === "light" ? false :
+                                       theme === "dark" ? true :
+                                       systemPrefersDark
+    // Matrix theme: dark = green on black, light = dark green on pale green
 
     // colour palette over the Matrix design: every green of this file goes through c(), which turns
     // its hue to the palette's (lightness and saturation kept, k brightens the accents of dark hues).

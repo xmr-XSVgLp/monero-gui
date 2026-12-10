@@ -37,6 +37,7 @@
 #include <memory>
 #include <QHash>
 #include <QList>
+#include <QImage>
 #include <QObject>
 #include <QString>
 #include <QVariantMap>
@@ -54,11 +55,13 @@ class OSHelper : public QObject
     Q_PROPERTY(bool geoIpReady READ geoIpReady NOTIFY geoIpReadyChanged)
 
 public:
+    static constexpr char seedTemplateHash[] = "bcca2abd0ecff56423b4b04e81b2506c6b22bc5f5ef568251d2fbabc966755ef";
+
     explicit OSHelper(QObject *parent = 0);
 
     Q_INVOKABLE void createDesktopEntry() const;
     Q_INVOKABLE QString downloadLocation() const;
-    Q_INVOKABLE QList<QString> grabQrCodesFromScreen() const;
+    Q_INVOKABLE QList<QString> grabQrCodesFromScreen();
     Q_INVOKABLE bool openFile(const QString &filePath) const;
     Q_INVOKABLE bool openContainingFolder(const QString &filePath) const;
     Q_INVOKABLE QString openSaveFileDialog(const QString &title, const QString &folder, const QString &filename) const;
@@ -127,7 +130,8 @@ public:
     Q_INVOKABLE QString randomPassword(int numBytes = 32) const;
     Q_INVOKABLE bool isCapsLock() const;
     Q_INVOKABLE quint8 getNetworkTypeFromFile(const QString &keysPath, quint8 fallbackNetworkType) const;
-    Q_INVOKABLE void openSeedTemplate() const;
+    // 0: success, -1: integrity failure, -2: file/open failure.
+    Q_INVOKABLE int openSeedTemplate() const;
     bool installed() const;
 
     static std::pair<quint8, QString> getNetworkTypeAndAddressFromFile(const QString &wallet);
@@ -151,12 +155,28 @@ private:
     bool m_geoIpReady = false;
     bool m_geoIpLoading = false;
     qint64 m_geoIpLastTry = 0;
+    QImage screenshot();
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+    QImage screenshotPortal();
+    void resetScreenshotPortalResponse();
+
+    bool m_screenshotPortalResponseReceived = false;
+    uint m_screenshotPortalResponse = 1;
+    QVariantMap m_screenshotPortalResults;
+    bool m_screenshotPortalInProgress = false;
+#endif
 
 signals:
     void menuBarOpenRequested();
     void geoIpReadyChanged();
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+    void screenshotPortalResponseReceived();
+#endif
 
-public slots:
+private slots:
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+    void handleScreenshotPortalResponse(uint responseCode, const QVariantMap &responseResults);
+#endif
 };
 
 #endif // OSHELPER_H

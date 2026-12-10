@@ -19,7 +19,7 @@ message(STATUS "Initiating compile using CMake ${CMAKE_VERSION}")
 
 set(VERSION_MAJOR "18")
 set(VERSION_MINOR "5")
-set(VERSION_REVISION "4")
+set(VERSION_REVISION "5")
 set(VERSION "0.${VERSION_MAJOR}.${VERSION_MINOR}.${VERSION_REVISION}")
 
 option(STATIC "Link libraries statically, requires static Qt")
@@ -173,6 +173,9 @@ set(QT_COMPONENTS
   Widgets
   Xml
 )
+if(UNIX AND NOT APPLE AND NOT ANDROID)
+  list(APPEND QT_COMPONENTS DBus)
+endif()
 if(QML_TESTS)
   list(APPEND QT_COMPONENTS QuickTest Test)
 endif()
@@ -180,6 +183,19 @@ list(APPEND QT_COMPONENTS Multimedia)
 find_package(Qt6 ${QT_MIN_VERSION} REQUIRED COMPONENTS ${QT_COMPONENTS})
 
 list(TRANSFORM QT_COMPONENTS PREPEND "Qt6::" OUTPUT_VARIABLE QT_LIBRARIES)
+
+# Optional. Lets the "System" theme setting read the desktop colour-scheme preference
+# from xdg-desktop-portal on desktops where Qt's platform theme does not report one.
+if(UNIX AND NOT APPLE AND NOT ANDROID)
+  find_package(Qt6 ${QT_MIN_VERSION} QUIET OPTIONAL_COMPONENTS DBus)
+  if(TARGET Qt6::DBus)
+    message(STATUS "Found Qt6DBus, system colour-scheme detection will use xdg-desktop-portal")
+    list(APPEND QT_LIBRARIES Qt6::DBus)
+    add_definitions(-DHAVE_QT_DBUS)
+  else()
+    message(STATUS "Qt6DBus not found, system colour-scheme detection will use QStyleHints and the palette")
+  endif()
+endif()
 
 get_target_property(QMAKE_IMPORTED_LOCATION Qt6::qmake IMPORTED_LOCATION)
 get_filename_component(QT_INSTALL_PREFIX "${QMAKE_IMPORTED_LOCATION}/../.." ABSOLUTE)
@@ -331,6 +347,11 @@ if(MINGW)
 endif()
 
 if(APPLE)
+  set(MACOSX_BUNDLE_MINIMUM_SYSTEM_VERSION "12.0") # Qt 6.8 requirement
+  if(CMAKE_OSX_DEPLOYMENT_TARGET)
+    set(MACOSX_BUNDLE_MINIMUM_SYSTEM_VERSION "${CMAKE_OSX_DEPLOYMENT_TARGET}")
+  endif()
+
   set(ICON "${PROJECT_SOURCE_DIR}/images/appicon.icns")
   set_source_files_properties("${ICON}" PROPERTIES
     MACOSX_PACKAGE_LOCATION "Resources"

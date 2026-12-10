@@ -278,11 +278,9 @@ Rectangle {
                     anchors.left: parent.left
                     anchors.leftMargin: 58
                     anchors.baseline: currencyLabel.baseline
-                    color: MoneroComponents.Style.blackTheme ? "white" : "black"
-                    Binding on color {
-                        when: balancePart1MouseArea.containsMouse || balancePart2MouseArea.containsMouse
-                        value: MoneroComponents.Style.textAccent
-                    }
+                    color: balancePart1MouseArea.containsMouse || balancePart2MouseArea.containsMouse
+                        ? MoneroComponents.Style.textAccent
+                        : MoneroComponents.Style.blackTheme ? "white" : "black"
                     property string realText: {
                         if (persistentSettings.fiatPriceEnabled && persistentSettings.fiatPriceToggle) {
                             return balanceFiatString.split('.')[0] + "."
@@ -672,6 +670,10 @@ Rectangle {
         } // Column
 
         } // Flickable
+
+        MoneroComponents.FlickableClickGuard {
+            flickable: flicker
+        }
 
         Rectangle {
             id: separator

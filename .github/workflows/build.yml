@@ -28,6 +28,9 @@ jobs:
       run: DEV_MODE=ON QML_TESTS=ON make release
     - name: test qml
       run: build/release/bin/monero-wallet-gui.app/Contents/MacOS/monero-wallet-gui --test-qml
+    - name: check ssl
+      timeout-minutes: 2
+      run: env -u SSL_CERT_FILE -u SSL_CERT_DIR build/release/bin/monero-wallet-gui.app/Contents/MacOS/monero-wallet-gui --ssl-check
 
   build-ubuntu:
     runs-on: ubuntu-26.04
@@ -53,6 +56,12 @@ jobs:
         QT_QPA_PLATFORM: offscreen
         QT_QUICK_BACKEND: software
       run: build/release/bin/monero-wallet-gui --test-qml
+    - name: check ssl
+      timeout-minutes: 2
+      env:
+        QT_QPA_PLATFORM: offscreen
+        QT_QUICK_BACKEND: software
+      run: env -u SSL_CERT_FILE -u SSL_CERT_DIR build/release/bin/monero-wallet-gui --ssl-check
 
   build-windows:
     runs-on: windows-latest
@@ -77,7 +86,10 @@ jobs:
       run: cmake --build . --target deploy
       working-directory: build/release
     - name: test qml
-      run: build/release/bin/monero-wallet-gui --test-qml -o test.log,txt || { rc=$?; cat test.log; exit "$rc"; }
+      run: QT_FORCE_STDERR_LOGGING=1 build/release/bin/monero-wallet-gui --test-qml
+    - name: check ssl
+      timeout-minutes: 2
+      run: env -u SSL_CERT_FILE -u SSL_CERT_DIR QT_FORCE_STDERR_LOGGING=1 build/release/bin/monero-wallet-gui --ssl-check
 
   macos-bundle:
     name: macOS ${{ matrix.arch }} bundle
@@ -86,7 +98,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-14
+          - runner: macos-15
             archive_name: monero-wallet-gui-macos-armv8.tar.gz
             arch: ARM
           - runner: macos-15-intel
@@ -96,16 +108,20 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
+      - name: select Xcode 16.2
+        if: matrix.arch == 'ARM'
+        run: sudo xcode-select --switch /Applications/Xcode_16.2.app/Contents/Developer
       - name: install dependencies
-        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install boost hidapi libsodium ninja openssl pkg-config protobuf unbound zeromq aria2
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install boost hidapi libsodium ninja openssl@3 pkg-config protobuf unbound zeromq aria2
       - name: download Qt
-        run: mkdir qt6 && cd qt6 && python3 ../monero-gui/.github/qt_helper.py mac_x64 desktop 6.11.1 clang_64 4a88665d61643410399e15d2cc7625cca62d7f5a005d88c02a1e17dde7d9f62c
+        run: mkdir qt6 && cd qt6 && python3 ../monero-gui/.github/qt_helper.py mac_x64 desktop 6.12.0 clang_64 2db37b3a5f2da2ea0fc922e1d476b9eb326cd9ad43e539519e4281f2f9ff8888
         working-directory: ../
       - name: configure
         run: >
           cmake -S . -B build -G Ninja
           -D CMAKE_PREFIX_PATH="/Users/runner/work/monero-gui/qt6/"
-          -D CMAKE_OSX_DEPLOYMENT_TARGET="13.0"
+          -D CMAKE_OSX_DEPLOYMENT_TARGET="14.4"
+          -D OPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
           -D ARCH=default
       - name: build
         run: cmake --build build
@@ -113,6 +129,9 @@ jobs:
         run: cmake --build build --target deploy
       - name: check qml startup
         run: build/bin/monero-wallet-gui.app/Contents/MacOS/monero-wallet-gui --check-qml
+      - name: check ssl
+        timeout-minutes: 2
+        run: env -u SSL_CERT_FILE -u SSL_CERT_DIR build/bin/monero-wallet-gui.app/Contents/MacOS/monero-wallet-gui --ssl-check
       - name: create archive
         run: tar -C build/bin -czf "${{ matrix.archive_name }}" monero-wallet-gui.app
       - uses: actions/upload-artifact@v7
@@ -135,9 +154,12 @@ jobs:
     - name: sha256sum
       run: shasum -a256 /home/runner/work/monero-gui/monero-gui/build/x86_64-linux-gnu/release/bin/monero-wallet-gui
     - name: install test dependencies
-      run: sudo apt -y install xvfb libopengl0 libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0
+      run: sudo apt -y install xvfb libopengl0 libegl1 libgl1 libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0
     - name: check qml startup
       run: xvfb-run -a /home/runner/work/monero-gui/monero-gui/build/x86_64-linux-gnu/release/bin/monero-wallet-gui --check-qml
+    - name: check ssl
+      timeout-minutes: 2
+      run: env -u SSL_CERT_FILE -u SSL_CERT_DIR xvfb-run -a /home/runner/work/monero-gui/monero-gui/build/x86_64-linux-gnu/release/bin/monero-wallet-gui --ssl-check
     - uses: actions/upload-artifact@v7
       with:
         name: ${{ github.job }}

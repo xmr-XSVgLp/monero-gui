@@ -33,6 +33,7 @@ import QtQuick.Effects
 import QtQuick.Window
 import QtQuick.Controls
 import QtQuick.Dialogs
+import Qt.labs.platform as PlatformLabs
 
 
 import FontAwesome
@@ -52,6 +53,7 @@ import "components" as MoneroComponents
 import "components/effects" as MoneroEffects
 import "pages/merchant" as MoneroMerchant
 import "wizard"
+import "js/RemoteNodes.js" as RemoteNodes
 import "js/Utils.js" as Utils
 import "js/Windows.js" as Windows
 import "version.js" as Version
@@ -88,7 +90,7 @@ ApplicationWindow {
     // the wallet reports "disconnected" while it (re)connects, e.g. right after switching wallets;
     // localDaemonAlive (checked with daemonManager) keeps the node shown as running meanwhile
     property bool localDaemonAlive: false
-    property bool daemonRunning: !persistentSettings.useRemoteNode && (!disconnected || localDaemonAlive)
+    property bool daemonRunning: walletMode >= 2 && !persistentSettings.useRemoteNode && (!disconnected || localDaemonAlive)
     onDaemonRunningChanged: if (daemonRunning) daemonRouteTimer.restart()
     property int daemonStartStopInProgress: 0
     property alias toolTip: toolTip
@@ -217,6 +219,9 @@ ApplicationWindow {
     readonly property string localDaemonAddress : "localhost:" + getDefaultDaemonRpcPort(persistentSettings.nettype)
     property string currentDaemonAddress;
     property int disconnectedEpoch: 0
+    property int simpleModeIndex: 0
+    property var simpleModeAddresses: []
+    property var failedSimpleModeAddresses: ({})
     property int estimatedBlockchainSize: persistentSettings.pruneBlockchain ? 110 : 270 // GB
     property alias viewState: rootItem.state
     property string prevSplashText;
@@ -886,7 +891,7 @@ ApplicationWindow {
         return l;
     }
     function daemonBaseFlags() {
-        return persistentSettings.walletMode < 2 ? "--enable-dns-blocklist --out-peers 16 --no-igd" : persistentSettings.daemonFlags;
+        return persistentSettings.daemonFlags;
     }
     // the flags the app manages, in a fixed order: compared between the running monerod and the configuration
     function managedDaemonFlags(command) {
@@ -1187,6 +1192,12 @@ ApplicationWindow {
     }
 
     function lock() {
+        if (txConfirmationPopup.visible) {
+            txConfirmationPopup.close()
+            txConfirmationPopup.clearFields()
+            txConfirmationPopup.rejected()
+        }
+
         if (currentWallet && currentWallet.getBackgroundSyncType() != Wallet.BackgroundSync_Off) {
             appWindow.showProcessingSplash(qsTr("Locking..."));
             currentWallet.startBackgroundSync()
@@ -1570,6 +1581,7 @@ ApplicationWindow {
         currentWallet.unconfirmedMoneyReceived.disconnect(onWalletUnconfirmedMoneyReceived)
         currentWallet.transactionCreated.disconnect(onTransactionCreated)
         currentWallet.connectionStatusChanged.disconnect(onWalletConnectionStatusChanged)
+        currentWallet.initializingChanged.disconnect(onWalletInitializingChanged)
         currentWallet.deviceButtonRequest.disconnect(onDeviceButtonRequest);
         currentWallet.deviceButtonPressed.disconnect(onDeviceButtonPressed);
         currentWallet.walletPassphraseNeeded.disconnect(onWalletPassphraseNeededWallet);
@@ -1648,6 +1660,14 @@ ApplicationWindow {
             persistentSettings.nettype = currentWallet.nettype;
         }
 
+        // The bundled public nodes only serve mainnet.
+        if (appWindow.walletMode == 0 && currentWallet.nettype != NetworkType.MAINNET) {
+            changeWalletMode(2);
+        }
+        if (appWindow.walletMode == 0) {
+            initializeSimpleMode();
+        }
+
         // connect handlers
         currentWallet.heightRefreshed.connect(onHeightRefreshed);
         currentWallet.refreshed.connect(onWalletRefresh)
@@ -1661,11 +1681,13 @@ ApplicationWindow {
         currentWallet.unconfirmedMoneyReceived.connect(onWalletUnconfirmedMoneyReceived)
         currentWallet.transactionCreated.connect(onTransactionCreated)
         currentWallet.connectionStatusChanged.connect(onWalletConnectionStatusChanged)
+        currentWallet.initializingChanged.connect(onWalletInitializingChanged)
         currentWallet.deviceButtonRequest.connect(onDeviceButtonRequest);
         currentWallet.deviceButtonPressed.connect(onDeviceButtonPressed);
         currentWallet.walletPassphraseNeeded.connect(onWalletPassphraseNeededWallet);
         currentWallet.walletPairingCodeNeeded.connect(onWalletPairingCodeNeededWallet);
         currentWallet.transactionCommitted.connect(onTransactionCommitted);
+        // follows the route of the moment (Tor / I2P / Nym state, chosen node)
         currentWallet.proxyAddress = Qt.binding(persistentSettings.getWalletProxyAddress);
         middlePanel.paymentClicked.connect(handlePayment);
         middlePanel.sweepUnmixableClicked.connect(handleSweepUnmixable);
@@ -1677,7 +1699,10 @@ ApplicationWindow {
         console.log("Recovering from seed: ", persistentSettings.is_recovering)
         console.log("restore Height", persistentSettings.restore_height)
 
-        if (persistentSettings.useRemoteNode) {
+        if (appWindow.walletMode == 0) {
+            currentDaemonAddress = currentSimpleModeAddress();
+            currentWallet.setDaemonLogin("", "");
+        } else if (persistentSettings.useRemoteNode) {
             // Tor on / I2P required: never open against a node that cannot be used; take the first one that can, else nothing reachable
             if (!remoteNodeAllowed(remoteNodesModel.currentRemoteNode().address) && firstAllowedNode() >= 0)
                 remoteNodesModel.selected = firstAllowedNode();
@@ -1705,6 +1730,10 @@ ApplicationWindow {
         }
 
         console.log("initializing with daemon address: ", currentDaemonAddress)
+        disconnectedEpoch = Utils.epoch();
+        if (appWindow.walletMode >= 2) {
+            walletManager.setDaemonAddressAsync(currentDaemonAddress);
+        }
         currentWallet.initAsync(
             currentDaemonAddress,
             isTrustedDaemon(),
@@ -1720,6 +1749,81 @@ ApplicationWindow {
 
     function isTrustedDaemon() {
         return appWindow.walletMode >= 2 && (!persistentSettings.useRemoteNode || remoteNodesModel.currentRemoteNode().trusted);
+    }
+
+    function currentSimpleModeAddress() {
+        return simpleModeAddresses[simpleModeIndex] || "";
+    }
+
+    function initializeSimpleMode() {
+        daemonSynced = false;
+        // Shuffle alternatives, but prefer the last node that connected successfully.
+        var addresses = [];
+        for (var i = 0; i < RemoteNodes.addresses.length; ++i) {
+            var node = RemoteNodes.addresses[i];
+            if (node.indexOf(":") == -1) {
+                node += ":" + getDefaultDaemonRpcPort(NetworkType.MAINNET);
+            }
+            if (addresses.indexOf(node) == -1) {
+                addresses.push(node);
+            }
+        }
+        for (var index = addresses.length - 1; index > 0; --index) {
+            const other = Math.floor(Math.random() * (index + 1));
+            const address = addresses[index];
+            addresses[index] = addresses[other];
+            addresses[other] = address;
+        }
+        simpleModeAddresses = addresses;
+        var lastWorkingAddress = persistentSettings.lastWorkingSimpleModeAddress;
+        if (lastWorkingAddress && lastWorkingAddress.indexOf(":") == -1) {
+            lastWorkingAddress += ":" + getDefaultDaemonRpcPort(NetworkType.MAINNET);
+        }
+        simpleModeIndex = Math.max(0, addresses.indexOf(lastWorkingAddress));
+        if (failedSimpleModeAddresses[currentSimpleModeAddress()]) {
+            simpleModeIndex = nextSimpleModeIndex();
+        }
+    }
+
+    function nextSimpleModeIndex() {
+        if (simpleModeAddresses.length < 2) {
+            return 0;
+        }
+        for (var offset = 1; offset < simpleModeAddresses.length; ++offset) {
+            const index = (simpleModeIndex + offset) % simpleModeAddresses.length;
+            if (!failedSimpleModeAddresses[simpleModeAddresses[index]]) {
+                return index;
+            }
+        }
+        // All alternatives failed. Clear the failures and try again.
+        failedSimpleModeAddresses = ({});
+        return (simpleModeIndex + 1) % simpleModeAddresses.length;
+    }
+
+    function switchSimpleModeNode(penalizeCurrent) {
+        if (appWindow.walletMode != 0 || !currentWallet || currentWallet.initializing || simpleModeAddresses.length < 2) {
+            return false;
+        }
+
+        if (penalizeCurrent !== false) {
+            failedSimpleModeAddresses[currentDaemonAddress] = true;
+        }
+        simpleModeIndex = nextSimpleModeIndex();
+        currentDaemonAddress = currentSimpleModeAddress();
+        disconnectedEpoch = Utils.epoch();
+        daemonSynced = false;
+        firstBlockSeen = 0;
+        console.log("Switching public node to", currentDaemonAddress);
+        currentWallet.setDaemonLogin("", "");
+        currentWallet.initAsync(
+            currentDaemonAddress,
+            false,
+            0,
+            false,
+            false,
+            0,
+            persistentSettings.getWalletProxyAddress());
+        return true;
     }
 
     function usefulName(path) {
@@ -1798,6 +1902,13 @@ ApplicationWindow {
         }
     }
 
+    function onWalletInitializingChanged() {
+        if (appWindow.walletMode == 0 && currentWallet) {
+            // Draining the previous scan must not use up the new node's timeout.
+            disconnectedEpoch = currentWallet.initializing ? 0 : Utils.epoch();
+        }
+    }
+
     function onWalletConnectionStatusChanged(status){
         console.log("Wallet connection status changed " + status)
         middlePanel.updateStatus();
@@ -1822,7 +1933,7 @@ ApplicationWindow {
             walletInitialized = true
 
             // check if daemon was already mining and add mining logo if true
-            if (!persistentSettings.useRemoteNode || persistentSettings.allowRemoteNodeMining) {
+            if (appWindow.walletMode >= 2 && (!persistentSettings.useRemoteNode || persistentSettings.allowRemoteNodeMining)) {
                 middlePanel.advancedView.miningView.update();
             }
         }
@@ -2156,7 +2267,21 @@ ApplicationWindow {
         passwordDialog.close();
     }
 
+    function reconnectWallet() {
+        currentWallet.initAsync(
+            currentDaemonAddress,
+            isTrustedDaemon(),
+            0,
+            false,
+            false,
+            0,
+            persistentSettings.getWalletProxyAddress());
+    }
+
     function connectRemoteNode() {
+        if (!currentWallet || currentWallet.initializing)
+            return;
+
         console.log("connecting remote node");
 
         p2poolManager.exit();
@@ -2168,18 +2293,14 @@ ApplicationWindow {
         }
 
         const callback = function() {
+            if (!currentWallet || currentWallet.initializing)
+                return;
+
             persistentSettings.useRemoteNode = true;
             const remoteNode = remoteNodesModel.currentRemoteNode();
             currentDaemonAddress = remoteNode.address;
             currentWallet.setDaemonLogin(remoteNode.username, remoteNode.password);
-            currentWallet.initAsync(
-                currentDaemonAddress,
-                isTrustedDaemon(),
-                0,
-                false,
-                false,
-                0,
-                persistentSettings.getWalletProxyAddress());
+            reconnectWallet();
             walletManager.setDaemonAddressAsync(currentDaemonAddress);
         };
 
@@ -2191,7 +2312,7 @@ ApplicationWindow {
     }
 
     function disconnectRemoteNode() {
-        if (typeof currentWallet === "undefined" || currentWallet === null)
+        if (!currentWallet || currentWallet.initializing)
             return;
 
         console.log("disconnecting remote node");
@@ -2202,26 +2323,22 @@ ApplicationWindow {
         persistentSettings.useRemoteNode = false;
         currentDaemonAddress = localDaemonAddress
         currentWallet.setDaemonLogin("", "");
-        currentWallet.initAsync(
-            currentDaemonAddress,
-            isTrustedDaemon(),
-            0,
-            false,
-            false,
-            0,
-            persistentSettings.getWalletProxyAddress());
+        reconnectWallet();
         walletManager.setDaemonAddressAsync(currentDaemonAddress);
         firstBlockSeen = 0;
     }
 
     function onHeightRefreshed(bcHeight, dCurrentBlock, dTargetBlock) {
+        if (!currentWallet || currentWallet.initializing)
+            return;
+
         // Daemon fully synced
         // TODO: implement onDaemonSynced or similar in wallet API and don't start refresh thread before daemon is synced
         // targetBlock = currentBlock = 1 before network connection is established.
         if (firstBlockSeen == 0 && dTargetBlock != 1) {
             firstBlockSeen = dCurrentBlock;
         }
-        daemonSynced = dCurrentBlock >= dTargetBlock && dTargetBlock != 1
+        daemonSynced = dTargetBlock > 1 && dCurrentBlock >= dTargetBlock
         daemonHeight = dCurrentBlock;
         daemonTarget = dTargetBlock;
         walletSynced = bcHeight >= dTargetBlock
@@ -2271,7 +2388,7 @@ ApplicationWindow {
 
     // extreme privacy: no bootstrap node (it would answer for the wallet while monerod syncs)
     function daemonBootstrapAddress() {
-        return persistentSettings.extremePrivacy ? "" : persistentSettings.walletMode < 2 ? "auto" : persistentSettings.bootstrapNodeAddress;
+        return persistentSettings.extremePrivacy ? "" : persistentSettings.bootstrapNodeAddress;
     }
     // monerod flags for the current Network configuration (startDaemon, the restart check and the command preview)
     function daemonFlagsFor(flags) {
@@ -2329,11 +2446,10 @@ ApplicationWindow {
         currentWallet.pauseRefresh();
 
         flags = daemonFlagsFor(flags);
-        const noSync = appWindow.walletMode === 0;
         const bootstrapNodeAddress = daemonBootstrapAddress();
         console.log("starting monerod: " + flags + " | data-dir: " + persistentSettings.blockchainDataDir
-                    + " | bootstrap: " + bootstrapNodeAddress + " | no-sync: " + noSync + " | prune: " + persistentSettings.pruneBlockchain);
-        daemonManager.start(flags, persistentSettings.nettype, persistentSettings.blockchainDataDir, bootstrapNodeAddress, noSync, persistentSettings.pruneBlockchain);
+                    + " | bootstrap: " + bootstrapNodeAddress + " | prune: " + persistentSettings.pruneBlockchain);
+        daemonManager.start(flags, persistentSettings.nettype, persistentSettings.blockchainDataDir, bootstrapNodeAddress, persistentSettings.pruneBlockchain);
     }
 
     function stopDaemon(callback, splash){
@@ -2360,8 +2476,6 @@ ApplicationWindow {
             // resume refresh
             currentWallet.startRefresh();
         }
-        // resume simplemode connection timer
-        appWindow.disconnectedEpoch = Utils.epoch();
     }
     function onDaemonStopped(){
         if (currentWallet) {
@@ -2387,6 +2501,16 @@ ApplicationWindow {
     }
 
     function onWalletNewBlock(blockHeight, targetHeight) {
+        if (!currentWallet || currentWallet.initializing)
+            return;
+
+        // A long initial scan reports blocks before its first refresh completes.
+        // The wallet only scans once the daemon is synchronized.
+        daemonSynced = true;
+        if (appWindow.walletMode == 0) {
+            disconnectedEpoch = Utils.epoch();
+        }
+
         // Update progress bar
         var remaining = targetHeight - blockHeight;
         if(blocksToSync < remaining) {
@@ -2856,28 +2980,13 @@ ApplicationWindow {
 
         txConfirmationPopup.clearFields();
         txConfirmationPopup.sweepUnmixable = true;
-        transaction = currentWallet.createSweepUnmixableTransaction();
+        txConfirmationPopup.bottomTextAnimation.running = false;
+        txConfirmationPopup.bottomText.text  = qsTr("Creating transaction...") + translationManager.emptyString;
         txConfirmationPopup.open();
-        if (transaction.status !== PendingTransaction.Status_Ok) {
-            console.error("Can't create transaction: ", transaction.errorString);
-            txConfirmationPopup.errorText.text  = qsTr("Can't create transaction: ") + transaction.errorString + translationManager.emptyString
-            // deleting transaction object, we don't want memleaks
-            currentWallet.disposeTransaction(transaction);
-            transaction = null;
 
-        } else if (transaction.txCount == 0) {
-            console.error("No unmixable outputs to sweep");
-            txConfirmationPopup.errorText.text  = qsTr("No unmixable outputs to sweep") + translationManager.emptyString
-            // deleting transaction object, we don't want memleaks
-            currentWallet.disposeTransaction(transaction);
-            transaction = null;
-        } else {
-            console.log("Transaction created, amount: " + walletManager.displayAmount(transaction.amount)
-                    + ", fee: " + walletManager.displayAmount(transaction.fee));
-            txConfirmationPopup.transactionAmount = Utils.removeTrailingZeros(walletManager.displayAmount(transaction.amount));
-            txConfirmationPopup.transactionFee = Utils.removeTrailingZeros(walletManager.displayAmount(transaction.fee));
-            // committing transaction
-        }
+        const requestId = ++transactionRequestId;
+        activeTransactionRequestId = requestId;
+        currentWallet.createSweepUnmixableTransactionAsync(requestId);
     }
 
     // called after user confirms transaction
@@ -2949,41 +3058,34 @@ ApplicationWindow {
 
     // called on "getProof"
     function handleGetProof(txid, address, message, amount) {
+        informationPopup.onCloseCallback = null;
         var owner = currentWallet;
-        function completed(id, result) {
-            if (currentWallet === owner) txProofComputed(id, result);
-        }
         if (amount !== null && amount.length > 0) {
-            var result = currentWallet.getReserveProof(false, currentWallet.currentSubaddressAccount, amount, message)
-            txProofComputed(null, result)
+            informationPopup.title = qsTranslate("TxKey", "Reserve");
+            informationPopup.text = proofText(currentWallet.getReserveProof(false, currentWallet.currentSubaddressAccount, amount, message));
         } else {
-            console.log("Getting payment proof: ")
-            console.log("\ttxid: ", txid,
-                        ", address: ", address,
-                        ", message: ", message);
-            function spendProofFallback(txid, result){
-                if (currentWallet !== owner) return;
-                if (!result || result.indexOf("error|") === 0) {
-                    owner.getSpendProofAsync(txid, message, completed);
-                } else {
-                    completed(txid, result);
-                }
+            const paymentProof = address.length > 0;
+            informationPopup.title = paymentProof ? qsTranslate("History", "Payment proof") : qsTr("Spend proof");
+            informationPopup.kind = "tx";
+            informationPopup.text = paymentProof ? qsTranslate("History", "Generating payment proof") + "..." : "";
+            function proofComputed(txid, result) {
+                // the wallet may have been switched while the proof was computed
+                if (currentWallet === owner && informationPopup.pendingProof === proofComputed)
+                    informationPopup.text = proofText(result);
             }
-            if (address.length > 0)
-                currentWallet.getTxProofAsync(txid, address, message, spendProofFallback);
+            informationPopup.pendingProof = proofComputed;
+            if (paymentProof)
+                currentWallet.getTxProofAsync(txid, address, message, proofComputed);
             else
-                spendProofFallback(txid, null);
+                currentWallet.getSpendProofAsync(txid, message, proofComputed);
         }
-        informationPopup.open()
+        informationPopup.open();
     }
 
-    function txProofComputed(txid, result){
-        if (result.indexOf("error|") === 0) {
-            var errorString = result.split("|")[1];
-            informationPopup.text = qsTr("Couldn't generate a proof because of the following reason: \n") + errorString + translationManager.emptyString;
-        } else {
-            informationPopup.text  = result;
-        }
+    function proofText(result) {
+        if (result.indexOf("error|") === 0)
+            return qsTr("Couldn't generate a proof because of the following reason: \n") + result.substring(6);
+        return result;
     }
 
     // called on "checkProof"
@@ -3029,13 +3131,15 @@ ApplicationWindow {
         }
         else if (results.length == 2 && results[0] === "true") {
             var good = results[1] === "true";
-            informationPopup.title = qsTr("Payment proof check") + translationManager.emptyString;
-            informationPopup.text = good ? qsTr("Good signature") : qsTr("Bad signature");
+            informationPopup.title = qsTr("Spend proof check") + translationManager.emptyString;
+            informationPopup.text = good
+                ? qsTr("The signer has the keys used to spend the funds in transaction %1. This proof does not show who received the funds or how much they received.").arg(txid)
+                : qsTr("Bad signature");
         } 
         else if (isReserveProof && results[0] === "true") {
             var good = results[1] === "true";
             informationPopup.title = qsTr("Reserve proof check") + translationManager.emptyString;
-            informationPopup.text = good ? qsTr("Good signature on %1 total and %2 spent.").arg(walletManager.displayAmount(results[2])).arg(walletManager.displayAmount(results[3])) : qsTr("Bad signature");
+            informationPopup.text = good ? qsTr("Good signature on %1 total, %2 spent, %3 unspent.").arg(walletManager.displayAmount(results[2])).arg(walletManager.displayAmount(results[3])).arg(walletManager.displayAmount(results[4])) : qsTr("Bad signature");
         }
         else {
             informationPopup.title  = qsTr("Error") + translationManager.emptyString;
@@ -3717,6 +3821,7 @@ ApplicationWindow {
                     : [],
             })
         property string bootstrapNodeAddress: ""
+        property string lastWorkingSimpleModeAddress: ""
         property bool segregatePreForkOutputs: true
         property bool keyReuseMitigation2: true
         property int segregationHeight: 0
@@ -3758,13 +3863,15 @@ ApplicationWindow {
         property bool lockOnUserInActivity: true
         property int walletMode: 2
         property int lockOnUserInActivityInterval: 10  // minutes
-        property bool blackTheme: MoneroComponents.Style.blackTheme
+        property bool blackTheme: true  // legacy, superseded by `theme`; kept in sync for downgrades
+        property string theme: ""       // "system" | "light" | "dark"; empty means not migrated yet
         property string themePalette: "matrix"   // colour palette (Style.palettes), chosen from the title bar
         property bool themePastel: false         // pastel (soft) colours instead of neon
         property string trezorLabels: "{}"       // JSON wallet path -> Trezor name, for the device prompt before the wallet opens
         property string trezorDevices: "{}"      // JSON Trezor transport path -> {label, model}, for the Trezor list
         property string trezorWallets: "{}"      // JSON wallet path -> transport path of its Trezor (marks Trezor wallets)
         property bool checkForUpdates: true
+        property bool trayIconEnabled: false
         property bool autosave: true
         property int autosaveMinutes: 10
         property bool pruneBlockchain: false
@@ -3821,27 +3928,36 @@ ApplicationWindow {
             return appWindow.torProxyUp() ? "socks5://" + oshelper.torClient.address : "socks5://127.0.0.1:0";
         }
         function getWalletProxyAddress() {
+            if (appWindow.walletMode == 0) {
+                return getProxyAddress();
+            }
             if (!useRemoteNode) {
                 return "";
-            } else {
-                const remoteAddress = remoteNodesModel.currentRemoteNode().address;
-                // skip proxy when using localhost remote node
-                if (/^(127\.0\.0\.1|localhost):[0-9]+$/i.test(remoteAddress)) {
-                    return "";
-                } else if (appWindow.isI2pNode(remoteAddress)) {
-                    // .b32.i2p nodes only through the bundled I2P router
-                    return appWindow.i2pProxyUp() ? "socks5://" + oshelper.i2pClient.address : "socks5://127.0.0.1:0";
-                } else if (appWindow.isOnionNode(remoteAddress)) {
-                    // .onion nodes through Tor, also when the wallet's other connections go through Nym
-                    return appWindow.torProxyUp() ? "socks5://" + oshelper.torClient.address : "socks5://127.0.0.1:0";
-                } else {
-                    return getProxyAddress();
-                }
             }
+            const remoteNode = remoteNodesModel.currentRemoteNode();
+            const remoteAddress = remoteNode ? remoteNode.address : "";
+            // skip proxy when using localhost remote node
+            if (/^(127\.0\.0\.1|localhost):[0-9]+$/i.test(remoteAddress)) {
+                return "";
+            } else if (appWindow.isI2pNode(remoteAddress)) {
+                // .b32.i2p nodes only through the bundled I2P router
+                return appWindow.i2pProxyUp() ? "socks5://" + oshelper.i2pClient.address : "socks5://127.0.0.1:0";
+            } else if (appWindow.isOnionNode(remoteAddress)) {
+                // .onion nodes through Tor, also when the wallet's other connections go through Nym
+                return appWindow.torProxyUp() ? "socks5://" + oshelper.torClient.address : "socks5://127.0.0.1:0";
+            }
+            return getProxyAddress();
         }
 
         Component.onCompleted: {
-            MoneroComponents.Style.blackTheme = persistentSettings.blackTheme
+            if (persistentSettings.walletMode == 1) {
+                persistentSettings.walletMode = 0;
+            }
+            // Migrate the pre-existing boolean setting to the tri-state theme selector.
+            // New profiles inherit blackTheme's default and start on "dark".
+            if (persistentSettings.theme === "") {
+                persistentSettings.theme = persistentSettings.blackTheme ? "dark" : "light";
+            }
             MoneroComponents.Style.themePalette = persistentSettings.themePalette
             MoneroComponents.Style.pastel = persistentSettings.themePastel
             // the custom title bar holds the theme, wallet switch and lock buttons: always on
@@ -3857,6 +3973,23 @@ ApplicationWindow {
             }
             Utils.finishSettingsLoad(persistentSettings)
         }
+    }
+
+    Binding {
+        target: MoneroComponents.Style
+        property: "theme"
+        value: persistentSettings.theme
+        when: persistentSettings.theme !== ""
+    }
+
+    // Keep the legacy key in sync so an older release still opens with the chosen theme.
+    // Inactive until the migration above has read the stored value, so Style's default
+    // cannot overwrite it first.
+    Binding {
+        target: persistentSettings
+        property: "blackTheme"
+        value: MoneroComponents.Style.blackTheme
+        when: persistentSettings.theme !== ""
     }
 
     ListModel {
@@ -3917,6 +4050,9 @@ ApplicationWindow {
         }
 
         function applyRemoteNode(index) {
+            if (currentWallet && currentWallet.initializing)
+                return;
+
             if (index < count && !appWindow.remoteNodeAllowed(get(index).address)) {
                 appWindow.showNodeNotAllowed(get(index).address);
                 return;
@@ -3958,6 +4094,8 @@ ApplicationWindow {
     StandardDialog {
         // dynamically change onclose handler
         property var onCloseCallback
+        property var pendingProof
+        onTextChanged: pendingProof = null
         id: informationPopup
         anchors.fill: parent
         z: parent.z + 1
@@ -3967,6 +4105,15 @@ ApplicationWindow {
                 onCloseCallback()
             }
         }
+    }
+
+    // Transaction details dialog
+    StandardDialog {
+        id: txDetailsPopup
+        anchors.fill: parent
+        z: parent.z + 1
+        cancelVisible: false
+        textFormat: TextEdit.RichText
     }
 
     // Transaction confirmation popup
@@ -4115,9 +4262,9 @@ ApplicationWindow {
             informationPopup.open();
         }
         onRejectedNewPassword: {}
-        Keys.enabled: !passwordDialog.visible && informationPopup.visible
-        Keys.onEnterPressed: informationPopup.close()
-        Keys.onReturnPressed: informationPopup.close()
+        Keys.enabled: !passwordDialog.visible && (informationPopup.visible || txDetailsPopup.visible)
+        Keys.onEnterPressed: informationPopup.visible ? informationPopup.close() : txDetailsPopup.close()
+        Keys.onReturnPressed: informationPopup.visible ? informationPopup.close() : txDetailsPopup.close()
     }
 
     DevicePassphraseDialog {
@@ -4414,6 +4561,7 @@ ApplicationWindow {
             deviceLabel: appWindow.walletDeviceLabel
             hardwareWallet: currentWallet !== undefined && currentWallet !== null && currentWallet.isTrezor()
             removableWallet: currentWallet !== undefined && currentWallet !== null && appWindow.isRemovablePath(currentWallet.path)
+            actionsDisabled: informationPopup.visible || txDetailsPopup.visible || confirmationDialog.visible
             anchors.left: parent.left
             anchors.right: parent.right
             onCloseClicked: appWindow.close();
@@ -4462,6 +4610,12 @@ ApplicationWindow {
                 color: "#FFFFFF"
             }
         }
+    }
+
+    // Title bar button and View menu. Flips to the explicit theme opposite to the one
+    // showing, also when following the system.
+    function toggleTheme(){
+        persistentSettings.theme = MoneroComponents.Style.blackTheme ? "light" : "dark";
     }
 
     function toggleLanguageView(){
@@ -4513,42 +4667,23 @@ ApplicationWindow {
         onTriggered: appWindow.themeTransition = true;
     }
 
-    function checkNoSyncFlag() {
-        if (!appWindow.daemonRunning) {
-            return true;
-        }
-        if (appWindow.walletMode == 0 && !daemonManager.noSync()) {
-            return false;
-        }
-        if (appWindow.walletMode == 1 && daemonManager.noSync()) {
-            return false;
-        }
-        return true;
-    }
-
-    function checkSimpleModeConnection(){
-        const disconnectedTimeoutSec = 30;
-        const firstCheckDelaySec = 2;
-
-        const firstRun = appWindow.disconnectedEpoch == 0;
-        if (firstRun) {
-            appWindow.disconnectedEpoch = Utils.epoch() + firstCheckDelaySec - disconnectedTimeoutSec;
-        } else if (!disconnected) {
-            appWindow.disconnectedEpoch = Utils.epoch();
-        }
-
-        const sinceLastConnect = Utils.epoch() - appWindow.disconnectedEpoch;
-        if (sinceLastConnect < disconnectedTimeoutSec && checkNoSyncFlag()) {
+    function checkSimpleModeConnection() {
+        if (!currentWallet || currentWallet.initializing)
             return;
-        }
 
-        const simpleModeFlags = "--enable-dns-blocklist --out-peers 16 --no-igd";
-        if (appWindow.daemonRunning) {
-            appWindow.stopDaemon(function() {
-                appWindow.startDaemon(simpleModeFlags)
-            });
-        } else {
-            appWindow.startDaemon(simpleModeFlags);
+        const now = Utils.epoch();
+        // The worker may finish before its initializingChanged signal is delivered.
+        if (disconnectedEpoch == 0) {
+            disconnectedEpoch = now;
+        }
+        const connectionStatus = currentWallet.connected();
+        if (connectionStatus == Wallet.ConnectionStatus_Connected && daemonSynced) {
+            disconnectedEpoch = now;
+            persistentSettings.lastWorkingSimpleModeAddress = currentDaemonAddress;
+        } else if (connectionStatus == Wallet.ConnectionStatus_Disconnected ||
+                   connectionStatus == Wallet.ConnectionStatus_WrongVersion ||
+                   now - disconnectedEpoch >= 30) {
+            switchSimpleModeNode();
         }
     }
 
@@ -4556,7 +4691,7 @@ ApplicationWindow {
         // Simple mode connection check timer
         id: simpleModeConnectionTimer
         interval: 2000
-        running: appWindow.walletMode < 2 && currentWallet != undefined && daemonStartStopInProgress == 0
+        running: appWindow.walletMode == 0 && currentWallet != undefined
         repeat: true
         onTriggered: appWindow.checkSimpleModeConnection()
     }
@@ -4613,10 +4748,8 @@ ApplicationWindow {
     function continueApplicationClose() {
         scheduledExitApproved = false;
         // If daemon is running - prompt user before exiting
-        if(daemonManager == undefined || persistentSettings.useRemoteNode) {
+        if(daemonManager == undefined || persistentSettings.useRemoteNode || appWindow.walletMode == 0) {
             closeAccepted();
-        } else if (appWindow.walletMode == 0) {
-            stopDaemon(closeAccepted, true);
         } else {
             showProcessingSplash(qsTr("Checking local node status..."));
             const handler = function(running) {
@@ -4735,6 +4868,7 @@ ApplicationWindow {
         var inputDialogVisible = inputDialog && inputDialog.visible
         var successfulTxPopupVisible = successfulTxPopup && successfulTxPopup.visible
         var informationPopupVisible = informationPopup && informationPopup.visible
+        var txDetailsPopupVisible = txDetailsPopup && txDetailsPopup.visible
 
         // prompt password after X seconds of inactivity
         var inactivity = Utils.epoch() - appWindow.userLastActive;
@@ -4744,6 +4878,7 @@ ApplicationWindow {
         forgetOtherUnlockedWallets();
         remoteNodeDialog.close();
         informationPopup.close()
+        txDetailsPopup.close()
         if (txConfirmationPopup.visible) {
             txConfirmationPopup.close()
             txConfirmationPopup.clearFields()
@@ -4763,6 +4898,7 @@ ApplicationWindow {
                 if (inputDialogVisible) inputDialog.open(inputDialog.inputText)
                 if (successfulTxPopupVisible) successfulTxPopup.open(successfulTxPopup.transactionID)
                 if (informationPopupVisible) informationPopup.open()
+                if (txDetailsPopupVisible) txDetailsPopup.open()
             } else {
                 passwordDialog.showError(qsTr("Wrong password"));
             }
@@ -4797,7 +4933,7 @@ ApplicationWindow {
                 middlePanel.settingsView.settingsStateViewState = "Wallet"
             }
         }
-        console.log("walletMode: " + (mode === 0 ? "simple": mode === 1 ? "simple (bootstrap)" : "Advanced"));
+        console.log("walletMode: " + (mode === 0 ? "simple" : "Advanced"));
     }
 
     Rectangle {
@@ -5004,5 +5140,74 @@ ApplicationWindow {
     WalletManager {
         id: walletManager
         proxyAddress: persistentSettings.getProxyAddress()
+    }
+
+    Loader {
+        active: !isMac && persistentSettings.trayIconEnabled
+        sourceComponent: PlatformLabs.SystemTrayIcon {
+            id: trayIcon
+            property int restoredVisibility: Window.Windowed
+            property int windowVisibility: appWindow.visibility
+            onWindowVisibilityChanged: rememberVisibility()
+            Component.onCompleted: rememberVisibility()
+
+            function rememberVisibility() {
+                if (appWindow.visibility === Window.Windowed || appWindow.visibility === Window.Maximized)
+                    restoredVisibility = appWindow.visibility;
+            }
+
+            function windowShown() {
+                return appWindow.visibility !== Window.Hidden && appWindow.visibility !== Window.Minimized;
+            }
+
+            function showWindow() {
+                if (restoredVisibility === Window.Maximized)
+                    appWindow.showMaximized();
+                else
+                    appWindow.showNormal();
+                appWindow.raise();
+                appWindow.requestActivate();
+            }
+
+            function hideWindow() {
+                appWindow.hide();
+            }
+
+            function toggleWindow() {
+                if (windowShown()) {
+                    hideWindow();
+                } else {
+                    showWindow();
+                }
+            }
+
+            visible: true
+            icon.source: "qrc:///images/appicon.ico"
+            tooltip: appWindow.title
+
+            onActivated: function(reason) {
+                if (reason !== PlatformLabs.SystemTrayIcon.Trigger) return;
+                trayIcon.toggleWindow();
+            }
+
+            menu: PlatformLabs.Menu {
+                // defaults to true, which pops the menu up on launch on KDE
+                visible: false
+
+                PlatformLabs.MenuItem {
+                    text: (trayIcon.windowShown() ? qsTr("Hide") : qsTr("Show")) + translationManager.emptyString
+                    onTriggered: trayIcon.toggleWindow()
+                }
+
+                PlatformLabs.MenuItem {
+                    text: qsTr("Quit") + translationManager.emptyString
+                    onTriggered: {
+                        if (!trayIcon.windowShown())
+                            trayIcon.showWindow();
+                        appWindow.close();
+                    }
+                }
+            }
+        }
     }
 }

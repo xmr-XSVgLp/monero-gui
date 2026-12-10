@@ -241,6 +241,7 @@ ColumnLayout {
             }
 
             Flickable {
+                id: dropdownFlickable
                 anchors.fill: parent
                 anchors.margins: 1
                 contentHeight: columnid.height
@@ -321,6 +322,10 @@ ColumnLayout {
                         }
                     }
                 }
+            }
+
+            MoneroComponents.FlickableClickGuard {
+                flickable: dropdownFlickable
             }
         }
     }
