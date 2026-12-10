@@ -108,8 +108,8 @@ Rectangle {
                 Accessible.name: title + ". " + subtitle
                 Keys.onUpPressed: wizardNav.btnNext.forceActiveFocus();
                 Keys.onBacktabPressed: wizardNav.btnNext.forceActiveFocus();
-                Keys.onDownPressed: recentList.itemAt(0).forceActiveFocus();
-                Keys.onTabPressed: recentList.itemAt(0).forceActiveFocus();
+                Keys.onDownPressed: recentList.focusItem(0);
+                Keys.onTabPressed: recentList.focusItem(0);
             }
 
             // ---- wallets on USB / SD volumes ----
@@ -166,8 +166,8 @@ Rectangle {
 
                     delegate: Item {
                         id: usbItem
-                        height: flow.itemHeight
-                        width: Math.floor((usbFlow.width - (flow.columns - 1) * usbFlow.spacing) / flow.columns)
+                        height: recentList.itemHeight
+                        width: Math.floor((usbFlow.width - (recentList.columns - 1) * usbFlow.spacing) / recentList.columns)
                         readonly property bool dark: MoneroComponents.Style.blackTheme
                         readonly property color blue: dark ? "#6CB8FF" : "#1565C0"
                         readonly property bool hovered: usbMouseArea.containsMouse || usbItem.focus
@@ -288,240 +288,240 @@ Rectangle {
                 Item { Layout.fillWidth: true }
             }
 
-            Flow {
-                id: flow
+            // a GridView, not a Flow: tiles get their width from the view and it never resizes
+            // itself from them (the Flow fell into a polish loop and froze with many wallets);
+            // it also creates only the visible tiles and scrolls past maxRows
+            GridView {
+                id: recentList
                 visible: wizardOpenWallet1.walletCount > 0
-                spacing: 10
                 clip: true
+                model: walletKeysFilesModel.proxyModel
+                interactive: contentHeight > height
+                boundsBehavior: Flickable.StopAtBounds
+                keyNavigationEnabled: false
 
-                property int _height: 0
+                property int spacing: 10
                 property int itemHeight: 64
                 property int maxRows: 5
                 property int columns: wizardController.layoutScale <= 1 ? 2 : 3
 
+                cellWidth: Math.floor(width / columns)
+                cellHeight: itemHeight + spacing
+
                 Layout.topMargin: 4
                 Layout.bottomMargin: 10
                 Layout.fillWidth: true
-                Layout.preferredHeight: _height
+                Layout.preferredHeight: Math.min(Math.ceil(count / columns), maxRows) * cellHeight
 
-                function calcHeight(){
-                    var rows = Math.min(Math.ceil(wizardOpenWallet1.walletCount / flow.columns), flow.maxRows);
-                    return rows * flow.itemHeight + Math.max(0, rows - 1) * flow.spacing + 4;
+                ScrollBar.vertical: MoneroComponents.NeonScrollBar {}
+
+                function focusItem(itemIndex) {
+                    positionViewAtIndex(itemIndex, GridView.Contain);
+                    var it = itemAtIndex(itemIndex);
+                    if (it)
+                        it.forceActiveFocus();
                 }
 
-                Repeater {
-                    id: recentList
-                    clip: true
-                    model: walletKeysFilesModel.proxyModel
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: flow.itemHeight
-                    Layout.preferredHeight: parent.height
+                function moveUp(itemIndex) {
+                    if (itemIndex == 0) {
+                        openWalletFromFileHeader.forceActiveFocus();
+                    } else {
+                        focusItem(itemIndex - 1);
+                    }
+                }
 
-                    function moveUp(itemIndex) {
-                        if (itemIndex == 0) {
-                            openWalletFromFileHeader.forceActiveFocus();
-                        } else {
-                            recentList.itemAt(itemIndex - 1).forceActiveFocus();
-                        }
+                function moveDown(itemIndex) {
+                    if (itemIndex + 1 == recentList.count) {
+                        wizardNav.btnPrev.forceActiveFocus();
+                    } else {
+                        focusItem(itemIndex + 1);
+                    }
+                }
+
+                function openSelectedWalletFile(path) {
+                    wizardController.openWalletFile(path);
+                }
+
+                delegate: Item {
+                    // inherited roles from walletKeysFilesModel:
+                    // index, fileName, modified, accessed, path, networktype, address
+                    id: item
+                    height: recentList.itemHeight
+                    width: recentList.cellWidth - recentList.spacing
+                    property string walletFileName: fileName
+                    property string networkType: {
+                        if(networktype === 0 && appWindow.walletMode >= 2) return qsTr("Mainnet");
+                        else if(networktype === 1) return qsTr("Testnet");
+                        else if(networktype === 2) return qsTr("Stagenet");
+                        return "";
+                    }
+                    readonly property bool dark: MoneroComponents.Style.blackTheme
+                    readonly property color border: dark ? "#E8ECE9" : "#2B3A30"
+                    readonly property color accent: dark ? "#4E9E6A" : "#2E7D4A"
+                    readonly property bool hovered: itemMouseArea.containsMouse || item.focus || editArea.containsMouse
+                    readonly property bool inUse: wizardOpenWallet1.walletInUse(path)
+
+                    Accessible.role: Accessible.ListItem
+                    Accessible.name: {
+                        if (networktype === 0) var networkTypeText = qsTr("Mainnet wallet") + translationManager.emptyString;
+                        if (networktype === 1) var networkTypeText = qsTr("Testnet wallet") + translationManager.emptyString;
+                        if (networktype === 2) var networkTypeText = qsTr("Stagenet wallet") + translationManager.emptyString;
+
+                        return fileName + ". " + networkTypeText;
+                    }
+                    Keys.onUpPressed: recentList.moveUp(index);
+                    Keys.onBacktabPressed: recentList.moveUp(index);
+                    Keys.onDownPressed: recentList.moveDown(index);
+                    Keys.onTabPressed: recentList.moveDown(index);
+                    Keys.onEnterPressed: recentList.openSelectedWalletFile(path);
+                    Keys.onReturnPressed: recentList.openSelectedWalletFile(path);
+
+                    MoneroComponents.NeonFrame {
+                        anchors.fill: parent
+                        cut: 9
+                        accent: item.border
+                        lineOpacity: item.focus ? 1.0 : (item.hovered ? 0.85 : 0.22)
+                        fillColor: item.dark ? "#0C130E" : "#DADFDB"
+                        fillOpacity: item.dark ? 0.92 : 0.9
+                        glow: item.hovered ? 0.3 : 0.0
+                        ticks: item.hovered
+                        Behavior on lineOpacity { NumberAnimation { duration: 150 } }
                     }
 
-                    function moveDown(itemIndex) {
-                        if (itemIndex + 1 == recentList.count) {
-                            wizardNav.btnPrev.forceActiveFocus();
-                        } else {
-                            recentList.itemAt(itemIndex + 1).forceActiveFocus();
-                        }
+                    MoneroComponents.NeonFrame {
+                        anchors.fill: parent
+                        cut: 9
+                        lineOpacity: 0
+                        fillColor: item.accent
+                        fillOpacity: item.hovered ? 0.10 : 0.0
+                        ticks: false
                     }
 
-                    function openSelectedWalletFile(path) {
-                        wizardController.openWalletFile(path);
-                    }
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 12
+                        spacing: 10
 
-                    delegate: Item {
-                        // inherited roles from walletKeysFilesModel:
-                        // index, fileName, modified, accessed, path, networktype, address
-                        id: item
-                        height: flow.itemHeight
-                        width: Math.floor((flow.width - (flow.columns - 1) * flow.spacing) / flow.columns)
-                        property string walletFileName: fileName
-                        property string networkType: {
-                            if(networktype === 0 && appWindow.walletMode >= 2) return qsTr("Mainnet");
-                            else if(networktype === 1) return qsTr("Testnet");
-                            else if(networktype === 2) return qsTr("Stagenet");
-                            return "";
-                        }
-                        readonly property bool dark: MoneroComponents.Style.blackTheme
-                        readonly property color border: dark ? "#E8ECE9" : "#2B3A30"
-                        readonly property color accent: dark ? "#4E9E6A" : "#2E7D4A"
-                        readonly property bool hovered: itemMouseArea.containsMouse || item.focus || editArea.containsMouse
-                        readonly property bool inUse: wizardOpenWallet1.walletInUse(path)
-
-                        Accessible.role: Accessible.ListItem
-                        Accessible.name: {
-                            if (networktype === 0) var networkTypeText = qsTr("Mainnet wallet") + translationManager.emptyString;
-                            if (networktype === 1) var networkTypeText = qsTr("Testnet wallet") + translationManager.emptyString;
-                            if (networktype === 2) var networkTypeText = qsTr("Stagenet wallet") + translationManager.emptyString;
-
-                            return fileName + ". " + networkTypeText;
-                        }
-                        Keys.onUpPressed: recentList.moveUp(index);
-                        Keys.onBacktabPressed: recentList.moveUp(index);
-                        Keys.onDownPressed: recentList.moveDown(index);
-                        Keys.onTabPressed: recentList.moveDown(index);
-                        Keys.onEnterPressed: recentList.openSelectedWalletFile(path);
-                        Keys.onReturnPressed: recentList.openSelectedWalletFile(path);
-
-                        MoneroComponents.NeonFrame {
-                            anchors.fill: parent
-                            cut: 9
-                            accent: item.border
-                            lineOpacity: item.focus ? 1.0 : (item.hovered ? 0.85 : 0.22)
-                            fillColor: item.dark ? "#0C130E" : "#DADFDB"
-                            fillOpacity: item.dark ? 0.92 : 0.9
-                            glow: item.hovered ? 0.3 : 0.0
-                            ticks: item.hovered
-                            Behavior on lineOpacity { NumberAnimation { duration: 150 } }
-                        }
-
-                        MoneroComponents.NeonFrame {
-                            anchors.fill: parent
-                            cut: 9
-                            lineOpacity: 0
-                            fillColor: item.accent
-                            fillOpacity: item.hovered ? 0.10 : 0.0
-                            ticks: false
-                        }
-
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: 10
-                            anchors.rightMargin: 12
-                            spacing: 10
-
-                            MoneroComponents.WalletIcon {
-                                Layout.preferredWidth: 42
-                                Layout.preferredHeight: 42
-                                kind: {
-                                    wizardOpenWallet1.iconRevision;
-                                    var chosen = wizardOpenWallet1.chosenIcon(path);
-                                    if (chosen !== "") return chosen;
-                                    var name = fileName.toLowerCase();
-                                    if (networktype === 1) return "testnet";
-                                    if (networktype === 2) return "stagenet";
-                                    if (name.includes("viewonly")) return "viewonly";
-                                    if (/trezor|tzr|trial/.test(name)) return "trezor";
-                                    if (name.includes("ledger")) return "ledger";
-                                    return wizardOpenWallet1.onDrive(path) ? "usb" : "safe";
-                                }
+                        MoneroComponents.WalletIcon {
+                            Layout.preferredWidth: 42
+                            Layout.preferredHeight: 42
+                            kind: {
+                                wizardOpenWallet1.iconRevision;
+                                var chosen = wizardOpenWallet1.chosenIcon(path);
+                                if (chosen !== "") return chosen;
+                                var name = fileName.toLowerCase();
+                                if (networktype === 1) return "testnet";
+                                if (networktype === 2) return "stagenet";
+                                if (name.includes("viewonly")) return "viewonly";
+                                if (/trezor|tzr|trial/.test(name)) return "trezor";
+                                if (name.includes("ledger")) return "ledger";
+                                return wizardOpenWallet1.onDrive(path) ? "usb" : "safe";
                             }
+                        }
 
-                            ColumnLayout {
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Layout.alignment: Qt.AlignVCenter
+                            spacing: 3
+
+                            MoneroComponents.TextPlain {
                                 Layout.fillWidth: true
-                                Layout.alignment: Qt.AlignVCenter
-                                spacing: 3
-
-                                MoneroComponents.TextPlain {
-                                    Layout.fillWidth: true
-                                    text: fileName
-                                    elide: Text.ElideRight
-                                    font.family: MoneroComponents.Style.fontMedium.name
-                                    font.pixelSize: 15
-                                    color: MoneroComponents.Style.defaultFontColor
-                                    themeTransition: false
-                                }
-
-                                // short address, or the last time the file changed
-                                MoneroComponents.TextPlain {
-                                    Layout.fillWidth: true
-                                    text: address && address.length > 12
-                                          ? address.substring(0, 6) + "…" + address.substring(address.length - 6)
-                                          : Qt.formatDate(new Date(modified * 1000), "dd/MM/yyyy")
-                                    elide: Text.ElideRight
-                                    font.family: MoneroComponents.Style.fontMonoRegular.name
-                                    font.pixelSize: 11
-                                    color: MoneroComponents.Style.dimmedFontColor
-                                    themeTransition: false
-                                }
-                            }
-
-                            // network badge (testnet/stagenet, or mainnet in advanced mode)
-                            Item {
-                                visible: item.networkType !== ""
-                                // on hover the badge slides left so the 3 buttons don't cover it
-                                Layout.rightMargin: item.hovered ? 32 : 0
-                                implicitWidth: netText.implicitWidth + 12
-                                implicitHeight: netText.implicitHeight + 6
-
-                                MoneroComponents.NeonFrame {
-                                    anchors.fill: parent
-                                    cut: 4
-                                    accent: networktype === 0 ? item.border : (networktype === 1 ? "#FFB200" : "#00E8FF")
-                                    lineOpacity: 0.5
-                                    fillColor: accent
-                                    fillOpacity: 0.08
-                                    ticks: false
-                                }
-
-                                MoneroComponents.TextPlain {
-                                    id: netText
-                                    anchors.centerIn: parent
-                                    text: item.networkType.toUpperCase()
-                                    font.family: MoneroComponents.Style.fontMonoRegular.name
-                                    font.pixelSize: 10
-                                    font.letterSpacing: 1
-                                    color: MoneroComponents.Style.dimmedFontColor
-                                    themeTransition: false
-                                }
-                            }
-                        }
-
-                        MouseArea {
-                            id: itemMouseArea
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: recentList.openSelectedWalletFile(path);
-                        }
-
-                        // one edit button on hover: opens the wallet editor (name, icon, delete)
-                        Rectangle {
-                            anchors.right: parent.right
-                            anchors.rightMargin: 8
-                            anchors.verticalCenter: parent.verticalCenter
-                            visible: item.hovered
-                            width: 28
-                            height: 28
-                            radius: 4
-                            color: item.dark ? "#0C130E" : "#DADFDB"
-                            border.width: 1
-                            border.color: editArea.containsMouse ? item.border : Qt.rgba(item.border.r, item.border.g, item.border.b, 0.35)
-                            Text {
-                                anchors.centerIn: parent
-                                text: "\uf044"
-                                font.family: FontAwesome.fontFamily
-                                font.styleName: "Regular"
-                                font.pixelSize: 13
+                                text: fileName
+                                elide: Text.ElideRight
+                                font.family: MoneroComponents.Style.fontMedium.name
+                                font.pixelSize: 15
                                 color: MoneroComponents.Style.defaultFontColor
+                                themeTransition: false
+                            }
+
+                            // short address, or the last time the file changed
+                            MoneroComponents.TextPlain {
+                                Layout.fillWidth: true
+                                text: address && address.length > 12
+                                      ? address.substring(0, 6) + "…" + address.substring(address.length - 6)
+                                      : Qt.formatDate(new Date(modified * 1000), "dd/MM/yyyy")
+                                elide: Text.ElideRight
+                                font.family: MoneroComponents.Style.fontMonoRegular.name
+                                font.pixelSize: 11
+                                color: MoneroComponents.Style.dimmedFontColor
+                                themeTransition: false
                             }
                         }
 
-                        // declared after the tile's own MouseArea so it sits on top
-                        MouseArea {
-                            id: editArea
-                            anchors.right: parent.right
-                            anchors.rightMargin: 8
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 28
-                            height: 28
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: wizardOpenWallet1.editWallet(path, fileName, item.inUse)
+                        // network badge (testnet/stagenet, or mainnet in advanced mode)
+                        Item {
+                            visible: item.networkType !== ""
+                            // on hover the badge slides left so the 3 buttons don't cover it
+                            Layout.rightMargin: item.hovered ? 32 : 0
+                            implicitWidth: netText.implicitWidth + 12
+                            implicitHeight: netText.implicitHeight + 6
+
+                            MoneroComponents.NeonFrame {
+                                anchors.fill: parent
+                                cut: 4
+                                accent: networktype === 0 ? item.border : (networktype === 1 ? "#FFB200" : "#00E8FF")
+                                lineOpacity: 0.5
+                                fillColor: accent
+                                fillOpacity: 0.08
+                                ticks: false
+                            }
+
+                            MoneroComponents.TextPlain {
+                                id: netText
+                                anchors.centerIn: parent
+                                text: item.networkType.toUpperCase()
+                                font.family: MoneroComponents.Style.fontMonoRegular.name
+                                font.pixelSize: 10
+                                font.letterSpacing: 1
+                                color: MoneroComponents.Style.dimmedFontColor
+                                themeTransition: false
+                            }
                         }
                     }
-                }
 
-                Item {
-                    Layout.fillWidth: true
+                    MouseArea {
+                        id: itemMouseArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: recentList.openSelectedWalletFile(path);
+                    }
+
+                    // one edit button on hover: opens the wallet editor (name, icon, delete)
+                    Rectangle {
+                        anchors.right: parent.right
+                        anchors.rightMargin: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: item.hovered
+                        width: 28
+                        height: 28
+                        radius: 4
+                        color: item.dark ? "#0C130E" : "#DADFDB"
+                        border.width: 1
+                        border.color: editArea.containsMouse ? item.border : Qt.rgba(item.border.r, item.border.g, item.border.b, 0.35)
+                        Text {
+                            anchors.centerIn: parent
+                            text: "\uf044"
+                            font.family: FontAwesome.fontFamily
+                            font.styleName: "Regular"
+                            font.pixelSize: 13
+                            color: MoneroComponents.Style.defaultFontColor
+                        }
+                    }
+
+                    // declared after the tile's own MouseArea so it sits on top
+                    MouseArea {
+                        id: editArea
+                        anchors.right: parent.right
+                        anchors.rightMargin: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 28
+                        height: 28
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: wizardOpenWallet1.editWallet(path, fileName, item.inUse)
+                    }
                 }
             }
 
@@ -533,7 +533,7 @@ Rectangle {
                 btnNext.text: appWindow.width <= 760 ? qsTr("Browse") : qsTr("Browse filesystem") + translationManager.emptyString
                 btnNext.width: appWindow.width <= 506 ? 80 : appWindow.width <= 760 ? 120 : 330
                 btnNext.visible: true
-                btnPrevKeyNavigationBackTab: recentList.itemAt(recentList.count - 1)
+                btnPrevKeyNavigationBackTab: recentList.itemAtIndex(recentList.count - 1)
                 btnNextKeyNavigationTab: openWalletFromFileHeader
 
                 onPrevClicked: {
@@ -616,7 +616,6 @@ Rectangle {
     function reloadWallets() {
         walletKeysFilesModel.refresh(appWindow.accountsDir);
         wizardOpenWallet1.walletCount = walletKeysFilesModel.rowCount();
-        flow._height = flow.calcHeight();
     }
 
     // the open wallet, or one kept unlocked for switching, cannot be renamed or deleted

@@ -755,29 +755,32 @@ ApplicationWindow {
         return torProxyUp() ? oshelper.torClient.address : (nymVpnProxyUp() ? persistentSettings.nymVpnSocksAddress : "");
     }
 
-    // wallet through Tor: remote nodes must be hidden services (.onion / .i2p): no clearnet node sees the wallet's requests
-    function torOnionOnly() {
-        return persistentSettings.netWallet === "tor";
-    }
     function isOnionNode(address) {
         return /^(?:https?:\/\/)?[a-z2-7]{16,56}\.onion(?::\d+)?\/?$/i.test((address || "").trim());
+    }
+    // a node on this computer or on the home network (192.168.x.x): reached directly, never through
+    // Tor / I2P / Nym (an exit could not reach it), and allowed whatever the wallet's route is
+    function isLocalNode(address) {
+        return /^(?:https?:\/\/)?(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?\/?$/i.test((address || "").trim());
+    }
+    function isLanNode(address) {
+        return /^(?:https?:\/\/)?192\.168\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)(?::\d+)?\/?$/.test((address || "").trim());
     }
     function isI2pNode(address) {
         return /^(?:https?:\/\/)?[a-z2-7]{52,}\.b32\.i2p(?::\d+)?\/?$/i.test((address || "").trim());
     }
-    // .i2p nodes need I2P, .onion ones Tor; with the wallet through Tor clearnet nodes are not used
-    // (through Nym they are: the node only sees a Nym exit)
+    // .i2p nodes need I2P, .onion ones Tor; clearnet nodes go through the wallet's network (Tor or Nym:
+    // the node only sees an exit), local and 192.168.x.x ones directly
     function remoteNodeAllowed(address) {
         if (isI2pNode(address)) return i2pOn();
         if (isOnionNode(address)) return torNeeded || persistentSettings.torEnabled;
-        return !torOnionOnly();
+        return true;
     }
     // why a node of the list cannot be used now ("" = it can)
     function remoteNodeBlockedText(address) {
         if (remoteNodeAllowed(address)) return "";
         if (isI2pNode(address)) return qsTr(".i2p: connect I2P to use it") + translationManager.emptyString;
-        if (isOnionNode(address)) return qsTr(".onion: connect Tor to use it") + translationManager.emptyString;
-        return (i2pOn() ? qsTr("not .onion or .i2p: blocked") : qsTr("not .onion: blocked while Tor is on")) + translationManager.emptyString;
+        return qsTr(".onion: connect Tor to use it") + translationManager.emptyString;
     }
     // index of the first node of the list that can be used now, -1 if none
     function firstAllowedNode() {
@@ -789,13 +792,9 @@ ApplicationWindow {
         if (isI2pNode(address)) {
             informationPopup.title = qsTr("I2P is off") + translationManager.emptyString;
             informationPopup.text = qsTr("This is an I2P node (.b32.i2p). Connect I2P in Settings > Node / Network > I2P NETWORK to use it.") + translationManager.emptyString;
-        } else if (isOnionNode(address)) {
+        } else {
             informationPopup.title = qsTr("Tor is off") + translationManager.emptyString;
             informationPopup.text = qsTr("This is a Tor node (.onion). Connect Tor in Settings > Node / Network > TOR NETWORK to use it.") + translationManager.emptyString;
-        } else {
-            informationPopup.title = qsTr("Tor: .onion nodes only") + translationManager.emptyString;
-            informationPopup.text = qsTr("While the wallet's connections go through Tor, it only connects to remote nodes that are hidden services (.onion). Pick one in Settings > Node / Network > TOR NETWORK > Remote .onion nodes, or choose Nym for the wallet in Network configuration.") + translationManager.emptyString
-                                    + (i2pOn() ? " " + qsTr("With I2P on, .i2p nodes can be used too.") + translationManager.emptyString : "");
         }
         informationPopup.onCloseCallback = null;
         informationPopup.open();
@@ -3936,8 +3935,8 @@ ApplicationWindow {
             }
             const remoteNode = remoteNodesModel.currentRemoteNode();
             const remoteAddress = remoteNode ? remoteNode.address : "";
-            // skip proxy when using localhost remote node
-            if (/^(127\.0\.0\.1|localhost):[0-9]+$/i.test(remoteAddress)) {
+            // skip proxy when using a localhost or home network (192.168.x.x) remote node
+            if (appWindow.isLocalNode(remoteAddress) || appWindow.isLanNode(remoteAddress)) {
                 return "";
             } else if (appWindow.isI2pNode(remoteAddress)) {
                 // .b32.i2p nodes only through the bundled I2P router

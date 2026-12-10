@@ -120,9 +120,10 @@ ColumnLayout {
 
     readonly property string remoteAddress: remoteNodesModel.currentRemoteNode().address || ""
     readonly property bool remoteTls: /^https:\/\//i.test(remoteAddress) || /:443$/.test(remoteAddress)
-    readonly property bool remoteLocal: /^(https?:\/\/)?(127\.0\.0\.1|localhost|\[::1\]):/i.test(remoteAddress)
+    readonly property bool remoteLocal: appWindow.isLocalNode(remoteAddress)
+    readonly property bool remoteLan: appWindow.isLanNode(remoteAddress)
     readonly property bool nodeOk: persistentSettings.useRemoteNode
-                                   ? securityPage.route.kind !== "direct" || remoteLocal
+                                   ? securityPage.route.kind !== "direct" || remoteLocal || remoteLan
                                    : appWindow.daemonRunning && nodeInfo !== null && (nodeInfo.outgoing_connections_count || 0) > 0
     readonly property bool privacyOk: true   // Network configuration: always Tor or Nym, never direct
     readonly property bool sessionOk: persistentSettings.lockOnUserInActivity && persistentSettings.askPasswordBeforeSending
@@ -409,7 +410,7 @@ ColumnLayout {
             dot: tab.nodeOk ? (tab.remoteTls || tab.remoteLocal ? securityPage.goodColor : securityPage.warnColor) : securityPage.badColor
             title: qsTr("Remote node") + translationManager.emptyString
             tag: tab.remoteAddress
-            detail: [tab.remoteLocal ? qsTr("on this computer") : tab.remoteTls ? qsTr("encrypted (TLS)") : qsTr("unencrypted HTTP"),
+            detail: [tab.remoteLocal ? qsTr("on this computer") : tab.remoteLan ? qsTr("home network, direct") : tab.remoteTls ? qsTr("encrypted (TLS)") : qsTr("unencrypted HTTP"),
                      qsTr("route: %1").arg(securityPage.route.text),
                      remoteNodesModel.currentRemoteNode().trusted ? qsTr("marked as trusted (it can see more: use it only if it is yours)") : qsTr("not trusted")
                     ].join(" · ") + translationManager.emptyString

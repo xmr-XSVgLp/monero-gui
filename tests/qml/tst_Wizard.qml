@@ -288,7 +288,8 @@ Item {
             verify(waitForPolish(openWalletView))
             var recentWallet = null
             for (var i = 0; i < openWalletView.recentWallets.count; ++i) {
-                var candidate = openWalletView.recentWallets.itemAt(i)
+                openWalletView.recentWallets.positionViewAtIndex(i, GridView.Contain)
+                var candidate = openWalletView.recentWallets.itemAtIndex(i)
                 if (candidate.walletFileName === walletName) {
                     recentWallet = candidate
                     break

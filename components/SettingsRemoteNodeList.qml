@@ -51,7 +51,7 @@ ColumnLayout {
             readonly property bool selected: index === remoteNodesModel.selected
             readonly property bool hovered: nodeMouse.containsMouse || editButton.hovered || removeButton.hovered
             readonly property var trusted: remoteNodesModel.get(index) ? remoteNodesModel.get(index).trusted : false
-            // Tor on / I2P required / I2P off for an .i2p node: cannot be used now (main.qml remoteNodeAllowed)
+            // .onion without Tor, .i2p without I2P: cannot be used now (main.qml remoteNodeAllowed)
             readonly property string blockedText: (persistentSettings.torEnabled, persistentSettings.netWallet, persistentSettings.i2pEnabled,
                                                    persistentSettings.netTx, appWindow.remoteNodeBlockedText(address))
             readonly property bool blockedByTor: blockedText !== ""

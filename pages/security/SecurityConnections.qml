@@ -51,7 +51,8 @@ ColumnLayout {
             list.push({ name: qsTr("Remote node") + translationManager.emptyString,
                         hosts: node.address || "—",
                         when: qsTr("all the time: sync, balances, sending") + translationManager.emptyString,
-                        via: wp === "" ? (/^(127\.0\.0\.1|localhost):/i.test(node.address) ? { text: qsTr("does not leave the computer") + translationManager.emptyString, color: securityPage.goodColor }
+                        via: wp === "" ? (appWindow.isLocalNode(node.address) ? { text: qsTr("does not leave the computer") + translationManager.emptyString, color: securityPage.goodColor }
+                                        : appWindow.isLanNode(node.address) ? { text: qsTr("Direct, home network only (192.168.x.x)") + translationManager.emptyString, color: securityPage.goodColor }
                                                                                     : { text: qsTr("Direct: your real IP") + translationManager.emptyString, color: securityPage.badColor })
                                         : wp === "socks5://127.0.0.1:0" ? { text: qsTr("Blocked: nothing goes out") + translationManager.emptyString, color: securityPage.badColor }
                                         : app });
@@ -159,7 +160,7 @@ ColumnLayout {
 
         readonly property string nodeAddress: remoteNodesModel.currentRemoteNode().address || ""
         readonly property bool plainHttp: persistentSettings.useRemoteNode && !/^https:\/\//i.test(nodeAddress) && !/:443$/.test(nodeAddress)
-                                          && !/^(127\.0\.0\.1|localhost):/i.test(nodeAddress)
+                                          && !appWindow.isLocalNode(nodeAddress)
 
         SecRow {
             visible: !persistentSettings.useRemoteNode

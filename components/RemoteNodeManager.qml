@@ -23,8 +23,10 @@ ColumnLayout {
     readonly property color blue: dark ? "#6CB8FF" : "#1565C0"
 
     // the wallet's route to a node, like the wallet itself: .i2p through I2P, .onion through Tor,
-    // others through the wallet's network (Network configuration); null = blocked
+    // local / 192.168.x.x directly (""), others through the wallet's network (Network configuration); null = blocked
     function proxyFor(address) {
+        // this computer or the home network (192.168.x.x): direct, like the wallet
+        if (appWindow.isLocalNode(address) || appWindow.isLanNode(address)) return "";
         var p;
         if (appWindow.isI2pNode(address)) p = appWindow.i2pProxyUp() ? "socks5://" + oshelper.i2pClient.address : "socks5://127.0.0.1:0";
         else if (appWindow.isOnionNode(address)) p = appWindow.torProxyUp() ? "socks5://" + oshelper.torClient.address : "socks5://127.0.0.1:0";
@@ -427,7 +429,7 @@ ColumnLayout {
                 readonly property var st: tab.stats(modelData)
                 readonly property int sc: tab.score(modelData)
                 readonly property bool current: tab.isCurrent(modelData.address)
-                // .onion without Tor, .i2p without I2P, clearnet with the wallet on Tor (main.qml remoteNodeAllowed)
+                // .onion without Tor, .i2p without I2P (main.qml remoteNodeAllowed)
                 readonly property string blockedText: (persistentSettings.netWallet, persistentSettings.torEnabled, persistentSettings.i2pEnabled,
                                                        appWindow.remoteNodeBlockedText(modelData.address))
                 readonly property int mi: (remoteNodesModel.count, tab.nodes, tab.modelIndex(modelData.address))

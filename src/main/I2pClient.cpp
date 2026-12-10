@@ -42,6 +42,7 @@
 namespace {
 const quint16 kConsolePort = 17971;
 const quint16 kSocksPort = 17960;
+const quint16 kSamPort = 17966;
 }
 
 I2pClient::I2pClient(QObject *parent) : QObject(parent)
@@ -206,7 +207,10 @@ void I2pClient::launch()
         "--socksproxy.address=127.0.0.1",
         QString("--socksproxy.port=%1").arg(kSocksPort),
         "--socksproxy.outproxy.enabled=false",
-        "--sam.enabled=false",
+        // Local apps such as XMR Chat can share this router through SAM.
+        "--sam.enabled=true",
+        "--sam.address=127.0.0.1",
+        QString("--sam.port=%1").arg(kSamPort),
         "--bob.enabled=false",
         "--i2cp.enabled=false",
         "--i2pcontrol.enabled=false",

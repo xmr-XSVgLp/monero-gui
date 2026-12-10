@@ -226,6 +226,13 @@ Four tabs:
 - **Built-in I2P.** The app ships i2pd and runs its own router (SOCKS 127.0.0.1:17960, no outproxy). It can be on
   together with Tor or Nym. The panel shows routers, tunnels and progress, and finds and tests **remote .i2p
   nodes**. Rows in the .onion / .i2p lists can be used as remote node or as a P2P peer of the local node.
+  SAM is enabled on **127.0.0.1:17966**, allowing XMR Chat to share this router without
+  launching another i2pd. In XMR Chat → Red y nodo → Ajustes avanzados, select external I2P,
+  host `127.0.0.1`, SOCKS5 port `17960` and SAM port `17966`; save and restart XMR Chat.
+  After updating Wallet+, restart its I2P router once to activate SAM. Keep Wallet+ and
+  its I2P connection running while using the shared router. SAM listens only on loopback,
+  not on LAN interfaces. XMR Chat retains its own chat-node identity and data.
+
 - The last good .onion and .i2p node lists are saved in `~/Monero/xmr-wallet-plus/nodes/tor.json` and `i2p.json`
   and shown at start; a new search runs by itself only when the list is older than a day (or with **Find nodes**).
 - **Network configuration** (*Settings → Node / Network*): the wallet requires a configured private route; there is no clearnet

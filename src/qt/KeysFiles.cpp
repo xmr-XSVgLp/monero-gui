@@ -120,6 +120,11 @@ void WalletKeysFilesModel::findWallets(const QString &moneroAccountsDir)
         {
             continue;
         }
+        // macOS "._" metadata files left by copies from USB / SD drives are not wallets
+        if (keysFileinfo.fileName().startsWith("._"))
+        {
+            continue;
+        }
         // seed accounts of a wallet (<wallet folder>/wallets_passphrase): only that wallet lists them
         if (keysFileinfo.absolutePath().split('/').contains("wallets_passphrase"))
         {
