@@ -4321,9 +4321,13 @@ ApplicationWindow {
         x: (appWindow.width - width) / 2
         y: (appWindow.height - height) / 2
         messageText: qsTr("Please wait...") + translationManager.emptyString
-        // wallet being opened or used, and its Trezor (shown while waiting on the device)
-        walletLabel: persistentSettings.wallet_path ? appWindow.usefulName(String(persistentSettings.wallet_path).replace(/.*[\/\\]/, "").replace(/\.keys$/, "")) : ""
-        deviceLabel: deviceMode ? (currentWallet && currentWallet.isTrezor() ? walletDeviceLabel : openingTrezorLabel) : ""
+        // wallet being opened or used, and its Trezor (shown while waiting on the device). In the
+        // wizard it is the wallet being created, never the one opened before.
+        readonly property bool inWizard: rootItem.state === "wizard"
+        walletLabel: inWizard ? wizard.walletOptionsName
+            : persistentSettings.wallet_path ? appWindow.usefulName(String(persistentSettings.wallet_path).replace(/.*[\/\\]/, "").replace(/\.keys$/, "")) : ""
+        deviceLabel: !deviceMode ? ""
+            : (!inWizard && currentWallet && currentWallet.isTrezor()) ? walletDeviceLabel : openingTrezorLabel
         onCancelRequested: appWindow.cancelDeviceConfirmation()
     }
 
