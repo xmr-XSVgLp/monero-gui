@@ -102,7 +102,7 @@ I2pClient::~I2pClient()
     }
 }
 
-// the i2pd inside the app first, Homebrew's otherwise
+// the i2pd inside the app first, then Homebrew or the system i2pd
 QString I2pClient::program() const
 {
     const QString dir = QCoreApplication::applicationDirPath();
@@ -111,6 +111,7 @@ QString I2pClient::program() const
         dir + "/../Resources/i2pd/i2pd",
         "/opt/homebrew/bin/i2pd",
         "/usr/local/bin/i2pd",
+        "/usr/bin/i2pd",
     };
     for (const QString &path : candidates)
         if (QFileInfo(path).isExecutable())
@@ -128,6 +129,7 @@ QString I2pClient::certificates() const
         bin + "/../share/certificates",
         "/opt/homebrew/share/i2pd/certificates",
         "/usr/local/share/i2pd/certificates",
+        "/usr/share/i2pd/certificates",
     };
     for (const QString &path : candidates)
         if (QFileInfo(path + "/reseed").isDir())
@@ -138,7 +140,8 @@ QString I2pClient::certificates() const
 bool I2pClient::bundled() const
 {
     const QString p = program();
-    return !p.isEmpty() && p.contains(".app/Contents/");
+    const QString app = QFileInfo(QCoreApplication::applicationDirPath() + "/..").canonicalFilePath();
+    return !p.isEmpty() && p.startsWith(app + "/");
 }
 
 QString I2pClient::dataDirectory() const

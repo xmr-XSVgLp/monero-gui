@@ -1,6 +1,6 @@
 // Cypherpunk status toast: shown at the bottom centre of the window.
 // API kept compatible with the old statusMessage Rectangle: set `text`, toggle `visible`.
-import QtQuick 2.9
+import QtQuick 2.15
 
 import "." as MoneroComponents
 

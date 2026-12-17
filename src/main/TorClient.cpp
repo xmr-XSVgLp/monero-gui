@@ -101,7 +101,7 @@ TorClient::~TorClient()
     }
 }
 
-// the Tor Expert Bundle inside the app first, Homebrew's tor otherwise
+// the Tor Expert Bundle inside the app first, then Homebrew or the system tor
 QString TorClient::program() const
 {
     const QString dir = QCoreApplication::applicationDirPath();
@@ -110,6 +110,7 @@ QString TorClient::program() const
         dir + "/../Resources/tor/tor",
         "/opt/homebrew/bin/tor",
         "/usr/local/bin/tor",
+        "/usr/bin/tor",
     };
     for (const QString &path : candidates)
         if (QFileInfo(path).isExecutable())
@@ -120,7 +121,8 @@ QString TorClient::program() const
 bool TorClient::bundled() const
 {
     const QString p = program();
-    return !p.isEmpty() && p.contains(".app/Contents/");
+    const QString app = QFileInfo(QCoreApplication::applicationDirPath() + "/..").canonicalFilePath();
+    return !p.isEmpty() && p.startsWith(app + "/");
 }
 
 QString TorClient::dataDirectory() const
